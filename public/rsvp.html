@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Operating session</title>
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<header data-cc-header></header>
+<main class="cc" id="cc-rsvp">
+  <p class="cc-kicker" data-fill="name"></p>
+  <h1 id="title">Operating session</h1>
+  <p id="msg" hidden></p>
+  <section id="s-session" hidden>
+    <p id="when"></p>
+    <div class="cc-times" id="times"></div>
+    <p><a id="ics" href="#">Add to my calendar</a></p>
+    <details class="cc-card"><summary>About the railroad</summary><p class="cc-story" id="story"></p></details>
+  </section>
+  <form id="form" hidden novalidate>
+    <p id="intro"></p>
+    <label>Name <input type="text" name="name" autocomplete="name" maxlength="80" required></label>
+    <label>Email <input type="email" name="email" autocomplete="email" maxlength="254" required></label>
+    <fieldset><legend>Can you come?</legend>
+      <label class="cc-inline"><input type="radio" name="answer" value="yes" required> Yes</label>
+      <label class="cc-inline"><input type="radio" name="answer" value="maybe"> Maybe</label>
+      <label class="cc-inline"><input type="radio" name="answer" value="no"> No, not this time</label>
+    </fieldset>
+    <fieldset id="where"><legend>Where will you be?</legend>
+      <label class="cc-inline"><input type="radio" name="mode" value="in_person" checked> At the layout</label>
+      <label class="cc-inline"><input type="radio" name="mode" value="remote"> Remote</label>
+    </fieldset>
+    <fieldset id="jobs"><legend>Jobs you would like (up to two; the host makes the final call)</legend></fieldset>
+    <label>Anything the host should know? (optional) <textarea name="note" maxlength="500"></textarea></label>
+    <button type="submit">Send my answer</button>
+  </form>
+</main>
+<footer data-cc-footer></footer>
+<script src="app.js"></script>
+<script src="theme.js"></script>
+<script src="rsvp.js"></script>
+</body>
+</html>

@@ -1,0 +1,56 @@
+/* Crew Call structure. Colours and fonts come from --cc-* variables, which a layout's theme.css sets. */
+.cc {
+  --cc-ink: #1b1f24; --cc-muted: #5b6570; --cc-paper: #fff; --cc-card: #f5f6f7; --cc-rule: #c9cfd5;
+  --cc-brand: #234; --cc-on-brand: #fff; --cc-ok: #2d6a4f; --cc-bad: #b33a3a; --cc-warn: #8a5a00;
+  --cc-font: system-ui, sans-serif; --cc-font-display: var(--cc-font); --cc-max: 60rem; --cc-radius: 6px;
+  max-width: var(--cc-max); margin: 0 auto; padding: 1.5rem 1rem 3rem; color: var(--cc-ink); font-family: var(--cc-font);
+}
+.cc h1, .cc h2, .cc h3 { font-family: var(--cc-font-display); line-height: 1.15; }
+.cc-kicker { text-transform: uppercase; letter-spacing: .08em; font-size: .8rem; color: var(--cc-muted); margin: 0; }
+.cc-card { background: var(--cc-card); border: 1px solid var(--cc-rule); border-radius: var(--cc-radius); padding: 1rem 1.2rem; margin: 1rem 0; }
+.cc form { display: grid; gap: .9rem; }
+.cc label { display: grid; gap: .25rem; font-weight: 600; }
+.cc label.cc-inline { display: flex; align-items: center; gap: .5rem; font-weight: 400; }
+.cc fieldset { border: 1px solid var(--cc-rule); border-radius: var(--cc-radius); padding: .6rem .9rem; display: grid; gap: .4rem; }
+.cc legend { font-weight: 600; padding: 0 .3rem; }
+.cc input[type=text], .cc input[type=email], .cc input[type=tel], .cc input[type=password], .cc input[type=date],
+.cc input[type=time], .cc input[type=number], .cc select, .cc textarea {
+  font: inherit; padding: .5rem .6rem; border: 1px solid var(--cc-rule); border-radius: var(--cc-radius); background: var(--cc-paper); color: var(--cc-ink); min-width: 0;
+}
+.cc textarea { min-height: 6rem; }
+.cc-button, .cc button {
+  font: inherit; font-weight: 600; padding: .55rem 1rem; border-radius: var(--cc-radius); border: 1px solid var(--cc-brand);
+  background: var(--cc-brand); color: var(--cc-on-brand); cursor: pointer; justify-self: start;
+}
+.cc button.cc-quiet { background: transparent; color: var(--cc-brand); }
+.cc button.cc-danger { background: transparent; color: var(--cc-bad); border-color: var(--cc-bad); }
+.cc button:disabled { opacity: .5; cursor: default; }
+.cc-msg { padding: .6rem .8rem; border-radius: var(--cc-radius); border-left: 4px solid var(--cc-brand); background: var(--cc-card); }
+.cc-msg-ok { border-left-color: var(--cc-ok); }
+.cc-msg-bad { border-left-color: var(--cc-bad); }
+.cc-row, .cc form.cc-row { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; }
+.cc-row > label { flex: 1 1 9rem; }
+.cc-hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+.cc-times { display: flex; flex-wrap: wrap; gap: .4rem 1.5rem; margin: .4rem 0; }
+.cc-times b { font-family: var(--cc-font-display); }
+.cc-story { white-space: pre-line; }
+.cc-table-wrap { overflow-x: auto; }
+.cc table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+.cc th, .cc td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--cc-rule); vertical-align: top; }
+.cc th { font-family: var(--cc-font-display); }
+.cc-tabs { display: flex; flex-wrap: wrap; gap: .4rem; border-bottom: 2px solid var(--cc-rule); margin: 1rem 0; }
+.cc-tabs button { border-radius: var(--cc-radius) var(--cc-radius) 0 0; background: transparent; color: var(--cc-brand); border-color: transparent; }
+.cc-tabs button[aria-selected=true] { background: var(--cc-brand); color: var(--cc-on-brand); }
+.cc-pill { display: inline-block; padding: .05rem .5rem; border-radius: 1rem; font-size: .8rem; border: 1px solid var(--cc-rule); background: var(--cc-paper); }
+.cc-pill-ok { border-color: var(--cc-ok); color: var(--cc-ok); }
+.cc-pill-bad { border-color: var(--cc-bad); color: var(--cc-bad); }
+.cc-pill-warn { border-color: var(--cc-warn); color: var(--cc-warn); }
+.cc-stats { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; }
+.cc-stats > div { display: grid; }
+.cc-stats > .cc-flags { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.cc-stats b { font-size: 1.5rem; font-family: var(--cc-font-display); }
+.cc-muted { color: var(--cc-muted); }
+.cc-list { list-style: none; padding: 0; margin: 0; display: grid; gap: .5rem; }
+.cc-list li { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; }
+.cc dialog { border: 1px solid var(--cc-rule); border-radius: var(--cc-radius); max-width: min(40rem, 95vw); width: 100%; color: var(--cc-ink); background: var(--cc-paper); }
+.cc pre.cc-copy { white-space: pre-wrap; background: var(--cc-card); padding: .8rem; border-radius: var(--cc-radius); max-height: 50vh; overflow: auto; }

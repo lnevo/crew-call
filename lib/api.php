@@ -1,0 +1,316 @@
+<?php
+// Crew Call API handlers. public/api.php calls handle(); tests call it directly.
+declare(strict_types=1);
+
+namespace CrewCall;
+
+require_once __DIR__ . '/crewcall.php';
+
+final class Raw
+{
+    public function __construct(public string $body, public string $type, public string $filename = '')
+    {
+    }
+}
+
+function is_admin(): bool
+{
+    return !empty($_SESSION['cc_admin']);
+}
+
+function require_admin(array $ctx): void
+{
+    if (!is_admin()) {
+        fail(401, 'log in first');
+    }
+    // Every admin write carries the CSRF token given at login.
+    if (($ctx['method'] ?? 'GET') !== 'GET' && !hash_equals((string) ($_SESSION['cc_csrf'] ?? ''), (string) ($ctx['csrf'] ?? ''))) {
+        fail(403, 'stale page; reload and try again');
+    }
+}
+
+const GUEST_ACTIONS = ['config', 'signup_state', 'signup', 'session', 'rsvp', 'ics', 'login', 'whoami'];
+
+function handle(string $action, array $in, array $ctx): array|Raw
+{
+    $ip = (string) ($ctx['ip'] ?? '');
+    if (!in_array($action, GUEST_ACTIONS, true)) {
+        require_admin($ctx);
+    }
+    switch ($action) {
+        // ------------------------------------------------ guests
+        case 'config':
+            return public_config();
+
+        case 'signup_state':
+            return ['open' => setting('signup_open') === '1'];
+
+        case 'signup':
+            post_only($ctx);
+            if (text($in, 'website', 200) !== '') {
+                return ['ok' => true]; // honeypot: look the same, store nothing
+            }
+            if (setting('signup_open') !== '1') {
+                fail(403, 'sign-up is closed right now');
+            }
+            rate_limit($ip, 'signup', 5, 3600);
+            $name = text($in, 'name', 80, true);
+            $email = email($in);
+            $phone = text($in, 'phone', 40);
+            $interests = job_list($in, 'interests', 50);
+            $mode = one_of($in, 'mode', MODES, 'in_person');
+            [$id, $created] = upsert_contact($name, $email, $phone, 'signup');
+            if ($created) {
+                db()->prepare('UPDATE contacts SET interests = ?, mode = ? WHERE id = ?')
+                    ->execute([json_encode($interests), $mode, $id]);
+            }
+            // Same answer whether or not the address was known, so the form does not reveal who is on the list.
+            return ['ok' => true];
+
+        case 'session':
+            $s = session_by_token(text($in, 't', 64, true));
+            return ['session' => session_row($s, false)];
+
+        case 'rsvp':
+            post_only($ctx);
+            rate_limit($ip, 'rsvp', 20, 3600);
+            $s = session_by_token(text($in, 't', 64, true));
+            if ($s['status'] !== 'open') {
+                fail(409, $s['status'] === 'cancelled' ? 'this session is cancelled' : 'answers for this session are closed');
+            }
+            $name = text($in, 'name', 80, true);
+            $email = email($in);
+            $answer = one_of($in, 'answer', ANSWERS);
+            $offered = json_decode($s['jobs'], true) ?: [];
+            $picked = job_list($in, 'jobs', MAX_JOBS_PICKED);
+            foreach ($picked as $j) {
+                if (!in_array($j, $offered, true)) {
+                    fail(400, 'that job is not offered at this session');
+                }
+            }
+            $mode = one_of($in, 'mode', MODES, 'in_person');
+            $note = text($in, 'note', 500);
+            $key = text($in, 'key', 64);
+            [$cid] = upsert_contact($name, $email, text($in, 'phone', 40), 'rsvp');
+            $pdo = db();
+            $st = $pdo->prepare('SELECT id, edit_hash FROM rsvps WHERE session_id = ? AND contact_id = ?');
+            $st->execute([$s['id'], $cid]);
+            $prev = $st->fetch();
+            // An answer the host typed in has no key yet; the guest's first answer claims it.
+            $claimed = $prev && $prev['edit_hash'] !== '';
+            if ($claimed && !hash_equals($prev['edit_hash'], hash('sha256', $key))) {
+                // Someone who knows the link and an address must not change another guest's answer.
+                fail(409, 'this address already answered from another browser; ask the host to change it');
+            }
+            $newkey = $claimed ? $key : random_token();
+            if ($prev) {
+                $pdo->prepare('UPDATE rsvps SET answer = ?, jobs = ?, mode = ?, note = ?, edit_hash = ?, updated = ? WHERE id = ?')
+                    ->execute([$answer, json_encode($picked), $mode, $note, hash('sha256', $newkey), now_iso(), $prev['id']]);
+            } else {
+                $pdo->prepare('INSERT INTO rsvps (session_id, contact_id, answer, jobs, mode, note, edit_hash, updated)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+                    ->execute([$s['id'], $cid, $answer, json_encode($picked), $mode, $note, hash('sha256', $newkey), now_iso()]);
+            }
+            return ['ok' => true, 'key' => $newkey];
+
+        case 'ics':
+            $s = session_by_token(text($in, 't', 64, true));
+            $url = (string) ($ctx['base_url'] ?? '');
+            return new Raw(session_ics($s, $url !== '' ? $url . 'rsvp.html?t=' . $s['token'] : ''), 'text/calendar; charset=utf-8', 'session.ics');
+
+        case 'login':
+            post_only($ctx);
+            rate_limit($ip, 'login', 10, 900);
+            $hash = (string) (private_config()['admin_password_hash'] ?? '');
+            if ($hash === '') {
+                fail(503, 'no admin password set; run bin/crewcall.php set-password');
+            }
+            if (!password_verify(text($in, 'password', 200, true), $hash)) {
+                fail(401, 'wrong password');
+            }
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_regenerate_id(true);
+            }
+            $_SESSION['cc_admin'] = true;
+            $_SESSION['cc_csrf'] = random_token();
+            return ['ok' => true, 'csrf' => $_SESSION['cc_csrf']];
+
+        case 'whoami':
+            return is_admin() ? ['admin' => true, 'csrf' => $_SESSION['cc_csrf'] ?? ''] : ['admin' => false];
+
+        // ------------------------------------------------ admin
+        case 'logout':
+            $_SESSION = [];
+            return ['ok' => true];
+
+        case 'settings':
+            return ['signup_open' => setting('signup_open') === '1'];
+
+        case 'set_signup':
+            set_setting('signup_open', !empty($in['open']) ? '1' : '0');
+            return ['signup_open' => setting('signup_open') === '1'];
+
+        case 'groups':
+            return ['groups' => groups_with_counts()];
+
+        case 'group_save':
+            $name = text($in, 'name', 60, true);
+            if (isset($in['id'])) {
+                db()->prepare('UPDATE groups SET name = ? WHERE id = ?')->execute([$name, id_field($in, 'id')]);
+            } else {
+                db()->prepare('INSERT INTO groups (name) VALUES (?)')->execute([$name]);
+            }
+            return ['groups' => groups_with_counts()];
+
+        case 'group_delete':
+            $id = id_field($in, 'id');
+            if ($id === default_group_id()) {
+                fail(409, 'the default group stays; rename it instead');
+            }
+            db()->prepare('DELETE FROM groups WHERE id = ?')->execute([$id]);
+            return ['groups' => groups_with_counts()];
+
+        case 'contacts':
+            return ['contacts' => contacts_with_groups()];
+
+        case 'contact_save':
+            $name = text($in, 'name', 80, true);
+            $email = email($in);
+            $phone = text($in, 'phone', 40);
+            $interests = json_encode(job_list($in, 'interests', 50));
+            $mode = one_of($in, 'mode', MODES, 'in_person');
+            $pdo = db();
+            if (isset($in['id'])) {
+                $id = id_field($in, 'id');
+                $pdo->prepare('UPDATE contacts SET name = ?, email = ?, phone = ?, interests = ?, mode = ?, unsubscribed = ? WHERE id = ?')
+                    ->execute([$name, $email, $phone, $interests, $mode, empty($in['unsubscribed']) ? 0 : 1, $id]);
+            } else {
+                $pdo->prepare('INSERT INTO contacts (name, email, phone, interests, mode, source, created) VALUES (?, ?, ?, ?, ?, "admin", ?)')
+                    ->execute([$name, $email, $phone, $interests, $mode, now_iso()]);
+                $id = (int) $pdo->lastInsertId();
+            }
+            set_contact_groups($id, is_array($in['group_ids'] ?? null) ? $in['group_ids'] : [default_group_id()]);
+            return ['contacts' => contacts_with_groups()];
+
+        case 'contact_delete':
+            db()->prepare('DELETE FROM contacts WHERE id = ?')->execute([id_field($in, 'id')]);
+            return ['contacts' => contacts_with_groups()];
+
+        case 'emails':
+            // Addresses for the host's own mailbox (BCC), by group; unsubscribed contacts left out.
+            $gid = id_field($in, 'group_id');
+            $st = db()->prepare('SELECT c.name, c.email FROM contacts c JOIN contact_groups cg ON cg.contact_id = c.id
+                WHERE cg.group_id = ? AND c.unsubscribed = 0 ORDER BY c.name COLLATE NOCASE');
+            $st->execute([$gid]);
+            return ['emails' => $st->fetchAll()];
+
+        case 'sessions':
+            $rows = db()->query('SELECT * FROM sessions ORDER BY date DESC, id DESC')->fetchAll();
+            $out = [];
+            foreach ($rows as $r) {
+                $out[] = session_row($r, true) + ['summary' => roster_summary($r, session_rsvps((int) $r['id']))];
+            }
+            return ['sessions' => $out];
+
+        case 'session_save':
+            $f = session_fields($in);
+            $pdo = db();
+            if (isset($in['id'])) {
+                $id = id_field($in, 'id');
+                session_by_id($id);
+                $sets = implode(', ', array_map(fn($k) => "$k = :$k", array_keys($f)));
+                $pdo->prepare("UPDATE sessions SET $sets WHERE id = :id")->execute($f + ['id' => $id]);
+            } else {
+                $cols = array_keys($f);
+                $pdo->prepare('INSERT INTO sessions (' . implode(', ', $cols) . ', token, created) VALUES (:'
+                    . implode(', :', $cols) . ', :token, :created)')
+                    ->execute($f + ['token' => random_token(), 'created' => now_iso()]);
+                $id = (int) $pdo->lastInsertId();
+            }
+            return session_detail($id);
+
+        case 'session_delete':
+            db()->prepare('DELETE FROM sessions WHERE id = ?')->execute([id_field($in, 'id')]);
+            return ['ok' => true];
+
+        case 'session_detail':
+            return session_detail(id_field($in, 'id'));
+
+        case 'assign':
+            $rid = id_field($in, 'rsvp_id');
+            $job = text($in, 'job', 64);
+            if ($job !== '' && !isset(jobs()[$job])) {
+                fail(400, 'unknown job');
+            }
+            $st = db()->prepare('SELECT session_id FROM rsvps WHERE id = ?');
+            $st->execute([$rid]);
+            $sid = (int) ($st->fetchColumn() ?: fail(404, 'no such answer'));
+            db()->prepare('UPDATE rsvps SET assigned_job = ? WHERE id = ?')->execute([$job, $rid]);
+            return session_detail($sid);
+
+        case 'rsvp_admin':
+            // The host records an answer given by phone or in person.
+            $sid = id_field($in, 'session_id');
+            $cid = id_field($in, 'contact_id');
+            session_by_id($sid);
+            $answer = one_of($in, 'answer', ANSWERS);
+            $mode = one_of($in, 'mode', MODES, 'in_person');
+            db()->prepare('INSERT INTO rsvps (session_id, contact_id, answer, mode, updated) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(session_id, contact_id) DO UPDATE SET answer = excluded.answer, mode = excluded.mode, updated = excluded.updated')
+                ->execute([$sid, $cid, $answer, $mode, now_iso()]);
+            return session_detail($sid);
+
+        case 'rsvp_delete':
+            $rid = id_field($in, 'rsvp_id');
+            $st = db()->prepare('SELECT session_id FROM rsvps WHERE id = ?');
+            $st->execute([$rid]);
+            $sid = (int) ($st->fetchColumn() ?: fail(404, 'no such answer'));
+            db()->prepare('DELETE FROM rsvps WHERE id = ?')->execute([$rid]);
+            return session_detail($sid);
+
+        case 'roster_csv':
+            $s = session_by_id(id_field($in, 'id'));
+            $jobs = jobs();
+            $label = fn($id) => $jobs[$id]['label'] ?? $id;
+            $rows = array_map(fn($r) => [$r['name'], $r['email'], $r['phone'], $r['answer'], $r['mode'],
+                implode('; ', array_map($label, $r['jobs'])), $r['assigned_job'] !== '' ? $label($r['assigned_job']) : '', $r['note']],
+                session_rsvps((int) $s['id']));
+            return new Raw(csv(['Name', 'Email', 'Phone', 'Answer', 'Where', 'Wants', 'Assigned', 'Note'], $rows),
+                'text/csv; charset=utf-8', 'session-' . ($s['number'] !== '' ? $s['number'] : $s['id']) . '.csv');
+    }
+    fail(404, 'unknown action');
+}
+
+function post_only(array $ctx): void
+{
+    if (($ctx['method'] ?? 'GET') !== 'POST') {
+        fail(405, 'use POST');
+    }
+}
+
+function public_config(): array
+{
+    $c = layout_config();
+    $jobs = array_values(array_map(fn($j) => [
+        'id' => (string) $j['id'], 'label' => (string) $j['label'], 'sheet' => (string) ($j['sheet'] ?? ''),
+        'needs_vpn' => !empty($j['needs_vpn']), 'remote_ok' => !empty($j['remote_ok']) || !empty($j['needs_vpn']),
+        'required' => !empty($j['required']),
+    ], jobs()));
+    return ['name' => (string) ($c['name'] ?? 'Operating sessions'), 'jobs' => $jobs, 'texts' => $c['texts'] ?? [],
+        'remote_admin_url' => (string) ($c['remote_admin_url'] ?? '')];
+}
+
+function groups_with_counts(): array
+{
+    $rows = db()->query('SELECT g.id, g.name, g.is_default, COUNT(cg.contact_id) AS members FROM groups g
+        LEFT JOIN contact_groups cg ON cg.group_id = g.id GROUP BY g.id ORDER BY g.is_default DESC, g.name COLLATE NOCASE')->fetchAll();
+    return array_map(fn($r) => ['id' => (int) $r['id'], 'name' => $r['name'], 'is_default' => (bool) $r['is_default'],
+        'members' => (int) $r['members']], $rows);
+}
+
+function session_detail(int $id): array
+{
+    $s = session_by_id($id);
+    $rsvps = session_rsvps($id);
+    return ['session' => session_row($s, true), 'rsvps' => $rsvps, 'summary' => roster_summary($s, $rsvps)];
+}

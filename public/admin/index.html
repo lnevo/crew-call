@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Crew Call admin</title>
+  <link rel="stylesheet" href="../app.css">
+  <link rel="stylesheet" href="../theme.css">
+</head>
+<body>
+<header data-cc-header></header>
+<main class="cc" id="cc-admin">
+  <p class="cc-kicker" data-fill="name"></p>
+  <h1>Crew Call</h1>
+  <p id="msg" hidden></p>
+
+  <form id="login" hidden>
+    <label>Admin password <input type="password" name="password" autocomplete="current-password" required></label>
+    <button type="submit">Log in</button>
+  </form>
+
+  <div id="app" hidden>
+    <nav class="cc-tabs" role="tablist">
+      <button type="button" role="tab" data-tab="sessions" aria-selected="true">Sessions</button>
+      <button type="button" role="tab" data-tab="contacts" aria-selected="false">Contacts</button>
+      <button type="button" role="tab" data-tab="groups" aria-selected="false">Groups</button>
+      <button type="button" role="tab" data-tab="settings" aria-selected="false">Sign-up</button>
+      <button type="button" class="cc-quiet" id="logout">Log out</button>
+    </nav>
+
+    <section data-panel="sessions">
+      <div id="session-list"></div>
+      <div id="session-detail" hidden></div>
+    </section>
+
+    <section data-panel="contacts" hidden>
+      <div class="cc-row">
+        <label>Group <select id="contact-group"><option value="">Everyone</option></select></label>
+        <button type="button" id="contact-new">Add a contact</button>
+        <button type="button" class="cc-quiet" id="contact-emails">Copy addresses (for BCC)</button>
+      </div>
+      <div class="cc-table-wrap"><table id="contact-table"></table></div>
+    </section>
+
+    <section data-panel="groups" hidden>
+      <ul class="cc-list" id="group-list"></ul>
+      <form id="group-form" class="cc-row">
+        <label>New group <input type="text" name="name" maxlength="60" required></label>
+        <button type="submit">Add group</button>
+      </form>
+    </section>
+
+    <section data-panel="settings" hidden>
+      <div class="cc-card">
+        <p><b>Public sign-up is <span id="signup-state">…</span>.</b> Anyone who signs up joins the <span id="default-group"></span> group.</p>
+        <p>Sign-up page: <a id="signup-link" href="../signup.html" target="_blank" rel="noopener"></a></p>
+        <button type="button" id="signup-toggle"></button>
+      </div>
+    </section>
+  </div>
+
+  <dialog id="dlg"><form method="dialog" id="dlg-form"></form></dialog>
+</main>
+<footer data-cc-footer></footer>
+<script src="../app.js"></script>
+<script src="../theme.js"></script>
+<script src="admin.js"></script>
+</body>
+</html>

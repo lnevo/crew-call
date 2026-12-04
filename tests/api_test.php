@@ -1,0 +1,143 @@
+<?php
+// Crew Call API tests: php tests/api_test.php   (uses a fresh temporary data folder and the sample config)
+declare(strict_types=1);
+
+$dir = sys_get_temp_dir() . '/crewcall-test-' . bin2hex(random_bytes(4));
+mkdir($dir, 0700, true);
+putenv("CREWCALL_DATA=$dir");
+putenv('CREWCALL_LAYOUT=' . dirname(__DIR__) . '/public/config.json');
+require dirname(__DIR__) . '/lib/api.php';
+
+use CrewCall\Fail;
+use CrewCall\Raw;
+use function CrewCall\handle;
+
+$fails = 0;
+$n = 0;
+function ok(bool $cond, string $what): void
+{
+    global $fails, $n;
+    $n++;
+    if (!$cond) {
+        $fails++;
+        echo "FAIL: $what\n";
+    }
+}
+function fails_with(int $status, callable $fn, string $what): void
+{
+    try {
+        $fn();
+        ok(false, "$what (no error)");
+    } catch (Fail $e) {
+        ok($e->status === $status, "$what (got {$e->status}: {$e->getMessage()})");
+    }
+}
+$guest = ['method' => 'POST', 'ip' => '10.0.0.1'];
+$get = ['method' => 'GET', 'ip' => '10.0.0.1'];
+
+// Not logged in: admin actions refused.
+$_SESSION = [];
+fails_with(401, fn() => handle('sessions', [], $get), 'admin read needs login');
+fails_with(503, fn() => handle('login', ['password' => 'x'], $guest), 'login without a password set');
+
+CrewCall\save_private_config(['admin_password_hash' => password_hash('correct horse', PASSWORD_DEFAULT)]);
+fails_with(401, fn() => handle('login', ['password' => 'wrong'], $guest), 'wrong password');
+$out = handle('login', ['password' => 'correct horse'], $guest);
+ok(!empty($out['csrf']) && !empty($_SESSION['cc_admin']), 'login sets the session');
+$admin = ['method' => 'POST', 'ip' => '10.0.0.2', 'csrf' => $out['csrf']];
+fails_with(403, fn() => handle('set_signup', ['open' => true], ['method' => 'POST', 'ip' => 'x', 'csrf' => 'bad']), 'admin write needs CSRF');
+
+// Sign-up: closed by default, honeypot, default group.
+fails_with(403, fn() => handle('signup', ['name' => 'A', 'email' => 'a@example.org'], $guest), 'sign-up closed by default');
+handle('set_signup', ['open' => true], $admin);
+ok(handle('signup_state', [], $get)['open'] === true, 'sign-up opens');
+handle('signup', ['name' => 'Bot', 'email' => 'bot@example.org', 'website' => 'http://spam'], $guest);
+ok(count(handle('contacts', [], $get)['contacts']) === 0, 'honeypot stores nothing');
+handle('signup', ['name' => 'Ann Rider', 'email' => 'Ann@Example.org', 'interests' => ['local'], 'mode' => 'in_person'], $guest);
+$contacts = handle('contacts', [], $get)['contacts'];
+$groups = handle('groups', [], $get)['groups'];
+$public = array_values(array_filter($groups, fn($g) => $g['is_default']))[0];
+ok(count($contacts) === 1 && $contacts[0]['email'] === 'ann@example.org', 'sign-up adds a contact, email lower-cased');
+ok($contacts[0]['group_ids'] === [$public['id']] && $public['name'] === 'Public', 'sign-up joins the Public group');
+handle('signup', ['name' => 'Someone Else', 'email' => 'ann@example.org'], $guest);
+ok(handle('contacts', [], $get)['contacts'][0]['name'] === 'Ann Rider', 'a repeat sign-up does not rename a contact');
+fails_with(400, fn() => handle('signup', ['name' => 'X', 'email' => 'not-an-email'], $guest), 'bad email refused');
+fails_with(400, fn() => handle('signup', ['name' => 'X', 'email' => 'x@example.org', 'interests' => ['nope']], $guest), 'unknown job refused');
+
+// Groups.
+$groups = handle('group_save', ['name' => 'Regulars'], $admin)['groups'];
+$reg = array_values(array_filter($groups, fn($g) => $g['name'] === 'Regulars'))[0];
+fails_with(409, fn() => handle('group_delete', ['id' => $public['id']], $admin), 'default group cannot be deleted');
+$contacts = handle('contact_save', ['name' => 'Bo Hostler', 'email' => 'bo@example.org', 'group_ids' => [$reg['id']]], $admin)['contacts'];
+$bo = array_values(array_filter($contacts, fn($c) => $c['email'] === 'bo@example.org'))[0];
+ok($bo['group_ids'] === [$reg['id']], 'admin contact in the chosen group only');
+$emails = handle('emails', ['group_id' => $reg['id']], $get)['emails'];
+ok(count($emails) === 1 && $emails[0]['email'] === 'bo@example.org', 'addresses by group');
+
+// Sessions and answers.
+$d = handle('session_save', ['title' => 'Ops Night', 'number' => '5', 'date' => '2027-01-16', 'doors' => '18:30', 'trains' => '19:00',
+    'end_time' => '22:00', 'min_crew' => 2, 'jobs' => ['dispatcher', 'yardmaster', 'local'], 'status' => 'draft'], $admin);
+$sid = $d['session']['id'];
+$tok = $d['session']['token'];
+ok(strlen($tok) >= 16, 'session has a token');
+fails_with(404, fn() => handle('session', ['t' => $tok], $get), 'draft session hidden from guests');
+handle('session_save', ['id' => $sid, 'title' => 'Ops Night', 'number' => '5', 'date' => '2027-01-16', 'doors' => '18:30', 'trains' => '19:00',
+    'end_time' => '22:00', 'min_crew' => 2, 'jobs' => ['dispatcher', 'yardmaster', 'local'], 'status' => 'open'], $admin);
+$pub = handle('session', ['t' => $tok], $get)['session'];
+ok(!isset($pub['token']) && !isset($pub['id']) && !isset($pub['min_crew']), 'guest view has no admin fields');
+fails_with(400, fn() => handle('session_save', ['title' => 'X', 'date' => '2027-02-30'], $admin), 'impossible date refused');
+fails_with(400, fn() => handle('session_save', ['title' => 'X', 'date' => '2027-02-03', 'doors' => '25:00'], $admin), 'bad time refused');
+
+$r = handle('rsvp', ['t' => $tok, 'name' => 'Ann Rider', 'email' => 'ann@example.org', 'answer' => 'yes', 'jobs' => ['local', 'yardmaster']], $guest);
+ok(!empty($r['key']), 'rsvp returns an edit key');
+fails_with(409, fn() => handle('rsvp', ['t' => $tok, 'name' => 'Ann', 'email' => 'ann@example.org', 'answer' => 'no'], $guest), 'another browser cannot change an answer');
+handle('rsvp', ['t' => $tok, 'name' => 'Ann', 'email' => 'ann@example.org', 'answer' => 'maybe', 'key' => $r['key']], $guest);
+fails_with(400, fn() => handle('rsvp', ['t' => $tok, 'name' => 'C', 'email' => 'c@example.org', 'answer' => 'yes', 'jobs' => ['through']], $guest), 'job not offered refused');
+fails_with(400, fn() => handle('rsvp', ['t' => $tok, 'name' => 'C', 'email' => 'c@example.org', 'answer' => 'yes', 'jobs' => ['local', 'yardmaster', 'dispatcher']], $guest), 'at most two jobs');
+fails_with(404, fn() => handle('rsvp', ['t' => 'wrongwrongwrongwrong', 'name' => 'C', 'email' => 'c@example.org', 'answer' => 'yes'], $guest), 'wrong token');
+handle('rsvp', ['t' => $tok, 'name' => 'Cy New', 'email' => 'cy@example.org', 'answer' => 'yes', 'mode' => 'remote', 'jobs' => ['dispatcher']], $guest);
+$all = handle('contacts', [], $get)['contacts'];
+$cy = array_values(array_filter($all, fn($c) => $c['email'] === 'cy@example.org'))[0];
+ok($cy['group_ids'] === [$public['id']] && $cy['source'] === 'rsvp', 'a new guest from a session link joins Public');
+
+// The host records Bo by phone, then Bo answers on the page and claims it.
+$d = handle('rsvp_admin', ['session_id' => $sid, 'contact_id' => $bo['id'], 'answer' => 'yes'], $admin);
+$r2 = handle('rsvp', ['t' => $tok, 'name' => 'Bo', 'email' => 'bo@example.org', 'answer' => 'yes', 'jobs' => ['yardmaster']], $guest);
+ok(!empty($r2['key']), 'guest claims an answer the host typed in');
+
+$d = handle('session_detail', ['id' => $sid], $get);
+ok($d['summary']['yes'] === 2 && $d['summary']['maybe'] === 1 && $d['summary']['remote'] === 1, 'summary counts');
+ok($d['summary']['enough_crew'] === true, 'minimum crew met');
+ok($d['summary']['open_required_jobs'] === ['dispatcher', 'yardmaster'], 'required jobs open before assignment');
+$cyr = array_values(array_filter($d['rsvps'], fn($x) => $x['email'] === 'cy@example.org'))[0];
+$d = handle('assign', ['rsvp_id' => $cyr['id'], 'job' => 'dispatcher'], $admin);
+ok($d['summary']['open_required_jobs'] === ['yardmaster'], 'assigning fills a required job');
+fails_with(400, fn() => handle('assign', ['rsvp_id' => $cyr['id'], 'job' => 'bogus'], $admin), 'unknown job not assigned');
+
+$csv = handle('roster_csv', ['id' => $sid], $get);
+ok($csv instanceof Raw && str_contains($csv->body, '"Dispatcher"') && str_contains($csv->body, 'cy@example.org'), 'roster CSV');
+ok(CrewCall\csv_cell('=HYPERLINK("x")') === '"\'=HYPERLINK(""x"")"', 'CSV formula cells defused');
+
+$ics = handle('ics', ['t' => $tok], $get);
+ok($ics instanceof Raw && str_contains($ics->body, 'DTSTART:20270116T233000Z') && str_contains($ics->body, 'DTEND:20270117T030000Z'), 'ics times in UTC');
+ok(!str_contains($ics->body, $tok), 'ics does not carry the token when no base URL');
+
+// Closed sessions refuse answers; rate limit.
+handle('session_save', ['id' => $sid, 'title' => 'Ops Night', 'date' => '2027-01-16', 'jobs' => ['local'], 'status' => 'closed'], $admin);
+fails_with(409, fn() => handle('rsvp', ['t' => $tok, 'name' => 'D', 'email' => 'd@example.org', 'answer' => 'yes'], $guest), 'closed session refuses answers');
+for ($i = 0; $i < 4; $i++) {
+    handle('signup', ['name' => "P$i", 'email' => "p$i@example.org"], ['method' => 'POST', 'ip' => '10.9.9.9']);
+}
+handle('signup', ['name' => 'P5', 'email' => 'p5@example.org'], ['method' => 'POST', 'ip' => '10.9.9.9']);
+fails_with(429, fn() => handle('signup', ['name' => 'P6', 'email' => 'p6@example.org'], ['method' => 'POST', 'ip' => '10.9.9.9']), 'sign-up rate limit');
+fails_with(405, fn() => handle('signup', ['name' => 'G', 'email' => 'g@example.org'], $get), 'sign-up needs POST');
+
+// Deleting a contact removes their answers.
+handle('contact_delete', ['id' => $cy['id']], $admin);
+$d = handle('session_detail', ['id' => $sid], $get);
+ok(count(array_filter($d['rsvps'], fn($x) => $x['email'] === 'cy@example.org')) === 0, 'contact delete removes answers');
+
+array_map('unlink', glob("$dir/*"));
+rmdir($dir);
+echo $fails ? "$fails of $n checks failed\n" : "all $n checks passed\n";
+exit($fails ? 1 : 0);

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Sign up</title>
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<header data-cc-header></header>
+<main class="cc" id="cc-signup">
+  <p class="cc-kicker" data-fill="name"></p>
+  <h1>Sign up for operating sessions</h1>
+  <p id="intro"></p>
+  <p id="msg" hidden></p>
+  <form id="form" hidden novalidate>
+    <label>Name <input type="text" name="name" autocomplete="name" maxlength="80" required></label>
+    <label>Email <input type="email" name="email" autocomplete="email" maxlength="254" required></label>
+    <label>Phone (optional) <input type="tel" name="phone" autocomplete="tel" maxlength="40"></label>
+    <fieldset id="jobs"><legend>Jobs you would like to try (optional)</legend></fieldset>
+    <fieldset><legend>How would you join?</legend>
+      <label class="cc-inline"><input type="radio" name="mode" value="in_person" checked> In person</label>
+      <label class="cc-inline"><input type="radio" name="mode" value="remote"> Remote, for jobs that allow it</label>
+    </fieldset>
+    <label class="cc-hp" aria-hidden="true">Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
+    <button type="submit">Sign up</button>
+  </form>
+</main>
+<footer data-cc-footer></footer>
+<script src="app.js"></script>
+<script src="theme.js"></script>
+<script src="signup.js"></script>
+</body>
+</html>

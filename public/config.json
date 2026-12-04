@@ -1,0 +1,19 @@
+{
+  "name": "Example Railroad operating sessions",
+  "timezone": "America/New_York",
+  "default_group": "Public",
+  "remote_admin_url": "",
+  "jobs": [
+    {"id": "dispatcher", "label": "Dispatcher", "required": true, "remote_ok": true},
+    {"id": "yardmaster", "label": "Yardmaster", "required": true},
+    {"id": "local", "label": "Local switcher"},
+    {"id": "through", "label": "Through freight"}
+  ],
+  "texts": {
+    "signup_intro": "Leave your name and email to hear about upcoming operating sessions.",
+    "signup_closed": "Sign-up is closed right now. If you know the host, ask them for an invitation.",
+    "rsvp_intro": "Let us know if you can make it, so we can cover every job.",
+    "invite_subject": "{title} #{number} — {date_long}",
+    "invite_body": "Greetings,\n\nOur next operating session is on {date_long}.\nDoors open at {doors}, briefing at {briefing}, trains from {trains}.\n\n{story}\n\nPlease answer here so we can cover every job: {rsvp_link}\n\nSee you soon!"
+  }
+}

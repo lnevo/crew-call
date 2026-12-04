@@ -1,0 +1,63 @@
+# Crew Call
+
+Crew Call coordinates the people at a model railroad operating session: the host sets a date, guests answer through a link and pick the jobs they would like, and the host assigns jobs and sees whether there is enough crew to run. It keeps a contact list in groups, with an optional public sign-up page.
+
+It is a white-box app: a layout adds an **overlay** (its jobs, texts and look) and runs it on its own web host. Static pages, one PHP file and SQLite: it runs on ordinary shared hosting.
+
+## What it does (release 1)
+
+- **Sessions:** number, date, doors, briefing, trains and end times, seats, minimum crew, jobs offered, the story for the invitation, and a state (draft, open, closed, cancelled).
+- **Answers:** one link per session that cannot be guessed. A guest gives name and email, answers yes, maybe or no, picks up to two jobs, at the layout or remote, and gets a calendar file. Only the browser that answered can change the answer; the host can record answers given by phone.
+- **Roster:** counts against the minimum crew, the required jobs still open, a job column, a CSV export, and the invitation text filled in, ready to paste into the host's own mail.
+- **Contacts and groups:** add, edit and delete contacts, put them in groups, copy a group's addresses for BCC. Anyone who signs up or answers a link joins the default group.
+- **Sign-up:** a public page the host opens or closes. It has a honeypot and a per-address rate limit.
+
+The server sends no mail, and nothing in it stores a host's home address: the host mails those details to confirmed crew.
+
+## Layout
+
+```
+public/          served files: pages, app.js, app.css, api.php (the only PHP), default config.json and theme files
+lib/             PHP code, kept outside the docroot
+bin/crewcall.php command line: set-password, init
+tools/           assemble.sh (public/ plus an overlay), serve.sh (local run in Docker)
+tests/           php tests/api_test.php
+```
+
+## An overlay
+
+A folder with:
+
+- `config.json`: `name`, `timezone`, `default_group`, `remote_admin_url` (optional link shown for remote jobs), `jobs` (`id`, `label`, `sheet` link, `required`, `remote_ok`, `needs_vpn`) and `texts` (`signup_intro`, `signup_closed`, `rsvp_intro`, `session_title`, `story`, `invite_subject`, `invite_body`). The invitation placeholders are `{title} {number} {date} {date_long} {doors} {briefing} {trains} {end_time} {story} {rsvp_link}`.
+- `theme.css`: set the `--cc-*` variables on `.cc` (see `public/app.css`) and import the site's CSS.
+- `theme.js`: optional; fill `[data-cc-header]` and `[data-cc-footer]` with the site's own header and footer.
+
+`tools/assemble.sh OUT OVERLAY` lays the overlay over `public/` into `OUT`, the folder a host serves.
+
+## Run it locally
+
+Needs Docker.
+
+```bash
+tools/serve.sh --overlay path/to/overlay [--site path/to/static/site] [--mount /sessions] [--port 8090] [--data DIR]
+docker exec -it crew-call-dev php /app/bin/crewcall.php set-password
+```
+
+Then open `http://localhost:8090/sessions/admin/`. `--site` serves the layout's static site around the app, so the theme can load its CSS and nav. `--data` is the private folder for the database and the password hash (default `~/.local/share/crew-call/default`); keep it outside any repository. `tools/serve.sh --stop` stops it. A restart logs the admin out.
+
+## On a web host
+
+- Serve the assembled folder; PHP only for its `api.php`.
+- Set `CREWCALL_HOME` (the folder holding `lib/`) and `CREWCALL_DATA` (a private folder outside the docroot) for PHP, and `CREWCALL_LAYOUT` to the served `config.json` if it is not at the default path.
+- Run `php bin/crewcall.php set-password` there.
+- Over HTTPS the admin cookie is `Secure`, `HttpOnly` and `SameSite=Strict`; every admin write also carries a CSRF token.
+
+## Tests
+
+```bash
+docker run --rm -v "$PWD":/app -w /app php:8.3-cli php tests/api_test.php
+```
+
+## Licence
+
+MIT, see `LICENSE`.
