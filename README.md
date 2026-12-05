@@ -20,7 +20,7 @@ The server sends no mail, and nothing in it stores a host's home address: the ho
 public/          served files: pages, app.js, app.css, api.php (the only PHP), default config.json and theme files
 lib/             PHP code, kept outside the docroot
 bin/crewcall.php command line: set-password, init
-tools/           assemble.sh (public/ plus an overlay), serve.sh (local run in Docker)
+tools/           assemble.sh (public/ plus an overlay), serve.sh (local run, PHP in a container)
 tests/           php tests/api_test.php
 ```
 
@@ -36,7 +36,7 @@ A folder with:
 
 ## Run it locally
 
-Needs Docker.
+The app needs only PHP 8 with SQLite. `serve.sh` runs it in a `php:8.3-cli` container, for a machine without PHP; it is a convenience, not part of the app.
 
 ```bash
 tools/serve.sh --overlay path/to/overlay [--site path/to/static/site] [--mount /sessions] [--port 8090] [--data DIR]
