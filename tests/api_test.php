@@ -35,6 +35,19 @@ function fails_with(int $status, callable $fn, string $what): void
 $guest = ['method' => 'POST', 'ip' => '10.0.0.1'];
 $get = ['method' => 'GET', 'ip' => '10.0.0.1'];
 
+// Hardening: private session folder, owner-only files, WAL, no writes when the schema is current.
+$sd = CrewCall\session_dir();
+ok(is_dir($sd) && (fileperms($sd) & 0777) === 0700, 'session folder is 0700');
+ok(CrewCall\start_session() && session_save_path() === $sd, 'session starts in the private folder');
+session_write_close();
+$_SESSION = [];
+CrewCall\db();
+ok((fileperms("$dir/crewcall.sqlite") & 0077) === 0, 'database file is owner-only');
+ok(CrewCall\db()->query('PRAGMA journal_mode')->fetchColumn() === 'wal', 'database uses WAL');
+$ch = CrewCall\db()->query('SELECT total_changes()')->fetchColumn();
+CrewCall\migrate(CrewCall\db());
+ok(CrewCall\db()->query('SELECT total_changes()')->fetchColumn() === $ch, 'migrate writes nothing when the schema is current');
+
 // Not logged in: admin actions refused.
 $_SESSION = [];
 fails_with(401, fn() => handle('sessions', [], $get), 'admin read needs login');
@@ -155,6 +168,8 @@ handle('contact_delete', ['id' => $cy['id']], $admin);
 $d = handle('session_detail', ['id' => $sid], $get);
 ok(count(array_filter($d['rsvps'], fn($x) => $x['email'] === 'cy@example.org')) === 0, 'contact delete removes answers');
 
+array_map('unlink', glob("$dir/sessions/*"));
+@rmdir("$dir/sessions");
 array_map('unlink', glob("$dir/*"));
 rmdir($dir);
 echo $fails ? "$fails of $n checks failed\n" : "all $n checks passed\n";
