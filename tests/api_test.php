@@ -80,6 +80,13 @@ $bo = array_values(array_filter($contacts, fn($c) => $c['email'] === 'bo@example
 ok($bo['group_ids'] === [$reg['id']], 'admin contact in the chosen group only');
 $emails = handle('emails', ['group_id' => $reg['id']], $get)['emails'];
 ok(count($emails) === 1 && $emails[0]['email'] === 'bo@example.org', 'addresses by group');
+fails_with(409, fn() => handle('group_save', ['name' => 'regulars'], $admin), 'duplicate group name is 409');
+fails_with(409, fn() => handle('contact_save', ['name' => 'Bo Two', 'email' => 'BO@example.org'], $admin), 'duplicate contact email is 409');
+fails_with(409, fn() => handle('contact_save', ['id' => $bo['id'], 'name' => 'Bo', 'email' => 'ann@example.org'], $admin), 'renaming onto another email is 409');
+// A bad group id must not wipe the contact's groups.
+fails_with(400, fn() => handle('contact_save', ['id' => $bo['id'], 'name' => 'Bo Hostler', 'email' => 'bo@example.org', 'group_ids' => [$public['id'], 'x']], $admin), 'bad group id refused');
+$bo2 = array_values(array_filter(handle('contacts', [], $get)['contacts'], fn($c) => $c['id'] === $bo['id']))[0];
+ok($bo2['group_ids'] === [$reg['id']], 'bad group id leaves groups unchanged');
 
 // Sessions and answers.
 $d = handle('session_save', ['title' => 'Ops Night', 'number' => '5', 'date' => '2027-01-16', 'doors' => '18:30', 'trains' => '19:00',
@@ -106,6 +113,10 @@ handle('rsvp', ['t' => $tok, 'name' => 'Cy New', 'email' => 'cy@example.org', 'a
 $all = handle('contacts', [], $get)['contacts'];
 $cy = array_values(array_filter($all, fn($c) => $c['email'] === 'cy@example.org'))[0];
 ok($cy['group_ids'] === [$public['id']] && $cy['source'] === 'rsvp', 'a new guest from a session link joins Public');
+
+// A concurrent duplicate answer (unique violation) is a 409, not a 500.
+fails_with(409, fn() => CrewCall\or_conflict(fn() => CrewCall\db()->exec('INSERT INTO rsvps (session_id, contact_id, answer, updated)
+    SELECT session_id, contact_id, "yes", "x" FROM rsvps LIMIT 1'), 'dup'), 'duplicate answer row is 409');
 
 // The host records Bo by phone, then Bo answers on the page and claims it.
 $d = handle('rsvp_admin', ['session_id' => $sid, 'contact_id' => $bo['id'], 'answer' => 'yes'], $admin);

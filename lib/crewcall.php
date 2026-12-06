@@ -29,6 +29,19 @@ function fail(int $status, string $message): never
     throw new Fail($status, $message);
 }
 
+// Run a write; a UNIQUE violation (duplicate name, address or answer) becomes a 409 with $message.
+function or_conflict(callable $write, string $message): mixed
+{
+    try {
+        return $write();
+    } catch (\PDOException $e) {
+        if (($e->errorInfo[0] ?? '') === '23000' || str_contains($e->getMessage(), 'UNIQUE constraint failed')) {
+            fail(409, $message);
+        }
+        throw $e;
+    }
+}
+
 // ---------------------------------------------------------------- paths and config
 
 function app_root(): string
@@ -302,8 +315,8 @@ function upsert_contact(string $name, string $email, string $phone, string $sour
         }
         return [(int) $row['id'], false];
     }
-    $pdo->prepare('INSERT INTO contacts (name, email, phone, source, created) VALUES (?, ?, ?, ?, ?)')
-        ->execute([$name, $email, $phone, $source, now_iso()]);
+    or_conflict(fn() => $pdo->prepare('INSERT INTO contacts (name, email, phone, source, created) VALUES (?, ?, ?, ?, ?)')
+        ->execute([$name, $email, $phone, $source, now_iso()]), 'that address was just added; try again');
     $id = (int) $pdo->lastInsertId();
     $pdo->prepare('INSERT OR IGNORE INTO contact_groups (contact_id, group_id) VALUES (?, ?)')->execute([$id, default_group_id()]);
     return [$id, true];
@@ -311,14 +324,25 @@ function upsert_contact(string $name, string $email, string $phone, string $sour
 
 function set_contact_groups(int $contact_id, array $group_ids): void
 {
-    $pdo = db();
-    $pdo->prepare('DELETE FROM contact_groups WHERE contact_id = ?')->execute([$contact_id]);
-    $ins = $pdo->prepare('INSERT OR IGNORE INTO contact_groups (contact_id, group_id) SELECT ?, id FROM groups WHERE id = ?');
+    $ids = [];
     foreach ($group_ids as $gid) {
         if (!is_numeric($gid)) {
             fail(400, 'groups must be ids');
         }
-        $ins->execute([$contact_id, (int) $gid]);
+        $ids[] = (int) $gid;
+    }
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $pdo->prepare('DELETE FROM contact_groups WHERE contact_id = ?')->execute([$contact_id]);
+        $ins = $pdo->prepare('INSERT OR IGNORE INTO contact_groups (contact_id, group_id) SELECT ?, id FROM groups WHERE id = ?');
+        foreach ($ids as $gid) {
+            $ins->execute([$contact_id, $gid]);
+        }
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
     }
 }
 

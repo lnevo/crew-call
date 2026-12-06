@@ -120,9 +120,10 @@ function handle(string $action, array $in, array $ctx): array|Raw
                 $pdo->prepare('UPDATE rsvps SET answer = ?, jobs = ?, mode = ?, note = ?, edit_hash = ?, updated = ? WHERE id = ?')
                     ->execute([$answer, json_encode($picked), $mode, $note, hash('sha256', $newkey), now_iso(), $prev['id']]);
             } else {
-                $pdo->prepare('INSERT INTO rsvps (session_id, contact_id, answer, jobs, mode, note, edit_hash, updated)
+                or_conflict(fn() => $pdo->prepare('INSERT INTO rsvps (session_id, contact_id, answer, jobs, mode, note, edit_hash, updated)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-                    ->execute([$s['id'], $cid, $answer, json_encode($picked), $mode, $note, hash('sha256', $newkey), now_iso()]);
+                    ->execute([$s['id'], $cid, $answer, json_encode($picked), $mode, $note, hash('sha256', $newkey), now_iso()]),
+                    'an answer for this address was just saved; reload the page and try again');
             }
             return ['ok' => true, 'key' => $newkey];
 
@@ -168,11 +169,13 @@ function handle(string $action, array $in, array $ctx): array|Raw
 
         case 'group_save':
             $name = text($in, 'name', 60, true);
-            if (isset($in['id'])) {
-                db()->prepare('UPDATE groups SET name = ? WHERE id = ?')->execute([$name, id_field($in, 'id')]);
-            } else {
-                db()->prepare('INSERT INTO groups (name) VALUES (?)')->execute([$name]);
-            }
+            or_conflict(function () use ($in, $name) {
+                if (isset($in['id'])) {
+                    db()->prepare('UPDATE groups SET name = ? WHERE id = ?')->execute([$name, id_field($in, 'id')]);
+                } else {
+                    db()->prepare('INSERT INTO groups (name) VALUES (?)')->execute([$name]);
+                }
+            }, 'a group with that name already exists');
             return ['groups' => groups_with_counts()];
 
         case 'group_delete':
@@ -193,15 +196,17 @@ function handle(string $action, array $in, array $ctx): array|Raw
             $interests = json_encode(job_list($in, 'interests', 50));
             $mode = one_of($in, 'mode', MODES, 'in_person');
             $pdo = db();
-            if (isset($in['id'])) {
-                $id = id_field($in, 'id');
-                $pdo->prepare('UPDATE contacts SET name = ?, email = ?, phone = ?, interests = ?, mode = ?, unsubscribed = ? WHERE id = ?')
-                    ->execute([$name, $email, $phone, $interests, $mode, empty($in['unsubscribed']) ? 0 : 1, $id]);
-            } else {
+            $id = or_conflict(function () use ($in, $pdo, $name, $email, $phone, $interests, $mode) {
+                if (isset($in['id'])) {
+                    $id = id_field($in, 'id');
+                    $pdo->prepare('UPDATE contacts SET name = ?, email = ?, phone = ?, interests = ?, mode = ?, unsubscribed = ? WHERE id = ?')
+                        ->execute([$name, $email, $phone, $interests, $mode, empty($in['unsubscribed']) ? 0 : 1, $id]);
+                    return $id;
+                }
                 $pdo->prepare('INSERT INTO contacts (name, email, phone, interests, mode, source, created) VALUES (?, ?, ?, ?, ?, "admin", ?)')
                     ->execute([$name, $email, $phone, $interests, $mode, now_iso()]);
-                $id = (int) $pdo->lastInsertId();
-            }
+                return (int) $pdo->lastInsertId();
+            }, 'a contact with that email address already exists');
             set_contact_groups($id, is_array($in['group_ids'] ?? null) ? $in['group_ids'] : [default_group_id()]);
             return ['contacts' => contacts_with_groups()];
 
