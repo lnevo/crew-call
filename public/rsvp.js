@@ -58,6 +58,24 @@
   form.hidden = false;
   if (saved.key) C.say("msg", "You already answered from this browser. Change anything below and send it again.");
 
+  // Confirmed crew see the first names of the others; the server checks the answer and the edit key.
+  async function showCrew(email, key) {
+    var sec = document.getElementById("crew"), ul = document.getElementById("crew-list");
+    sec.hidden = true;
+    ul.textContent = "";
+    if (!email || !key) return;
+    try {
+      var out = await C.api("crew", { t: token, email: email, key: key });
+      out.crew.forEach(function (p) {
+        var li = document.createElement("li");
+        li.textContent = p.first_name + (p.you ? " (you)" : "");
+        ul.appendChild(li);
+      });
+      sec.hidden = !out.crew.length;
+    } catch (e) { /* not a confirmed answer, or no key: show nothing */ }
+  }
+  if (saved.key) showCrew(saved.email, saved.key);
+
   form.addEventListener("submit", async function (ev) {
     ev.preventDefault();
     var fd = new FormData(form);
@@ -79,6 +97,7 @@
       var a = fd.get("answer");
       C.say("msg", a === "yes" ? "Thank you, see you there. The host will send the details and your job before the session."
         : a === "maybe" ? "Thank you. Let the host know when you are sure." : "Thank you for letting us know. Next time!", "ok");
+      await showCrew(saved.email, saved.key);
     } catch (err) {
       C.say("msg", err.message, "bad");
     }

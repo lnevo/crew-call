@@ -127,6 +127,13 @@ function handle(string $action, array $in, array $ctx): array|Raw
             }
             return ['ok' => true, 'key' => $newkey];
 
+        case 'crew':
+            // Confirmed crew see the first names of other confirmed crew: nothing else, and only with their own key.
+            post_only($ctx);
+            rate_limit($ip, 'crew', 20, 3600);
+            $s = session_by_token(text($in, 't', 64, true));
+            return ['crew' => confirmed_first_names($s, email($in), text($in, 'key', 64))];
+
         case 'ics':
             $s = session_by_token(text($in, 't', 64, true));
             $url = (string) ($ctx['base_url'] ?? '');
@@ -304,6 +311,32 @@ function post_only(array $ctx): void
     if (($ctx['method'] ?? 'GET') !== 'POST') {
         fail(405, 'use POST');
     }
+}
+
+// First names of everyone who answered yes, for a guest who proves their own yes answer (address plus edit key).
+function confirmed_first_names(array $session, string $email, string $key): array
+{
+    $st = db()->prepare('SELECT r.contact_id, r.answer, r.edit_hash FROM rsvps r JOIN contacts c ON c.id = r.contact_id
+        WHERE r.session_id = ? AND c.email = ?');
+    $st->execute([$session['id'], $email]);
+    $mine = $st->fetch();
+    // One answer for every failure, so it does not tell a guesser which part was wrong.
+    if (!$mine || $key === '' || $mine['edit_hash'] === '' || !hash_equals($mine['edit_hash'], hash('sha256', $key))
+        || $mine['answer'] !== 'yes') {
+        fail(403, 'the crew list is shown to confirmed crew only');
+    }
+    $st = db()->prepare('SELECT r.contact_id, c.name FROM rsvps r JOIN contacts c ON c.id = r.contact_id
+        WHERE r.session_id = ? AND r.answer = "yes"');
+    $st->execute([$session['id']]);
+    $out = [];
+    foreach ($st->fetchAll() as $row) {
+        $first = preg_split('/\s+/u', trim((string) $row['name']))[0] ?? '';
+        if ($first !== '') {
+            $out[] = ['first_name' => $first, 'you' => (int) $row['contact_id'] === (int) $mine['contact_id']];
+        }
+    }
+    usort($out, fn($a, $b) => strcasecmp($a['first_name'], $b['first_name']) ?: ($b['you'] <=> $a['you']));
+    return $out;
 }
 
 function public_config(): array

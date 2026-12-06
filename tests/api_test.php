@@ -122,7 +122,7 @@ handle('rsvp', ['t' => $tok, 'name' => 'Ann', 'email' => 'ann@example.org', 'ans
 fails_with(400, fn() => handle('rsvp', ['t' => $tok, 'name' => 'C', 'email' => 'c@example.org', 'answer' => 'yes', 'jobs' => ['through']], $guest), 'job not offered refused');
 fails_with(400, fn() => handle('rsvp', ['t' => $tok, 'name' => 'C', 'email' => 'c@example.org', 'answer' => 'yes', 'jobs' => ['local', 'yardmaster', 'dispatcher']], $guest), 'at most two jobs');
 fails_with(404, fn() => handle('rsvp', ['t' => 'wrongwrongwrongwrong', 'name' => 'C', 'email' => 'c@example.org', 'answer' => 'yes'], $guest), 'wrong token');
-handle('rsvp', ['t' => $tok, 'name' => 'Cy New', 'email' => 'cy@example.org', 'answer' => 'yes', 'mode' => 'remote', 'jobs' => ['dispatcher']], $guest);
+$cyk = handle('rsvp', ['t' => $tok, 'name' => 'Cy New', 'email' => 'cy@example.org', 'answer' => 'yes', 'mode' => 'remote', 'jobs' => ['dispatcher']], $guest);
 $all = handle('contacts', [], $get)['contacts'];
 $cy = array_values(array_filter($all, fn($c) => $c['email'] === 'cy@example.org'))[0];
 ok($cy['group_ids'] === [$public['id']] && $cy['source'] === 'rsvp', 'a new guest from a session link joins Public');
@@ -152,6 +152,23 @@ ok(CrewCall\csv_cell('=HYPERLINK("x")') === '"\'=HYPERLINK(""x"")"', 'CSV formul
 $ics = handle('ics', ['t' => $tok], $get);
 ok($ics instanceof Raw && str_contains($ics->body, 'DTSTART:20270116T233000Z') && str_contains($ics->body, 'DTEND:20270117T030000Z'), 'ics times in UTC');
 ok(!str_contains($ics->body, $tok), 'ics does not carry the token when no base URL');
+
+// Crew list: first names of confirmed crew, only for a guest whose own proven answer is yes.
+$crew = fn(array $in) => handle('crew', $in + ['t' => $tok], ['method' => 'POST', 'ip' => '10.7.7.' . random_int(1, 250)]);
+fails_with(403, fn() => $crew(['email' => 'ann@example.org', 'key' => $r['key']]), 'a maybe guest gets no names');
+fails_with(403, fn() => $crew(['email' => 'cy@example.org', 'key' => 'wrong']), 'a wrong key gets no names');
+fails_with(403, fn() => $crew(['email' => 'cy@example.org', 'key' => '']), 'an empty key gets no names');
+fails_with(404, fn() => handle('crew', ['t' => 'wrongwrongwrongwrong', 'email' => 'cy@example.org', 'key' => $cyk['key']], $guest), 'a wrong token gets no names');
+fails_with(405, fn() => handle('crew', ['t' => $tok, 'email' => 'cy@example.org', 'key' => $cyk['key']], $get), 'crew needs POST');
+$handle_no = handle('rsvp', ['t' => $tok, 'name' => 'Dee Gone', 'email' => 'dee@example.org', 'answer' => 'no'], $guest);
+fails_with(403, fn() => $crew(['email' => 'dee@example.org', 'key' => $handle_no['key']]), 'a no guest gets no names');
+handle('rsvp', ['t' => $tok, 'name' => '  Eve   van Dyke ', 'email' => 'eve@example.org', 'answer' => 'yes'], $guest);
+$list = $crew(['email' => 'cy@example.org', 'key' => $cyk['key']])['crew'];
+ok(array_column($list, 'first_name') === ['Bo', 'Cy', 'Eve'], 'a yes guest gets sorted first names only');
+ok(array_column($list, 'you') === [false, true, false], 'the caller is marked as you');
+$json = json_encode($list);
+ok(!str_contains($json, 'Rider') && !str_contains($json, 'Hostler') && !str_contains($json, 'New') && !str_contains($json, 'Dyke') && !str_contains($json, '@'), 'no surnames or emails in the crew list');
+ok(count($list[0]) === 2, 'crew entries carry only a first name and the you flag');
 
 // Closed sessions refuse answers; rate limit.
 handle('session_save', ['id' => $sid, 'title' => 'Ops Night', 'date' => '2027-01-16', 'jobs' => ['local'], 'status' => 'closed'], $admin);
