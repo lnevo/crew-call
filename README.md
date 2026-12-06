@@ -8,6 +8,7 @@ It is a white-box app: a layout adds an **overlay** (its jobs, texts and look) a
 
 - **Sessions:** number, date, doors, briefing, trains and end times, seats, minimum crew, jobs offered, the story for the invitation, and a state (draft, open, closed, cancelled).
 - **Answers:** one link per session that cannot be guessed. A guest gives name and email, answers yes, maybe or no, picks up to two jobs, at the layout or remote, and gets a calendar file. Only the browser that answered can change the answer; the host can record answers given by phone.
+- **Who else is coming:** a guest who answered yes sees the first names of the other confirmed crew on their answer page, and nothing more (no surnames, emails, notes or jobs). The `crew` action (POST, rate-limited) takes the session link token plus the guest's email and edit key, the same proof an answer change needs. Anyone whose own answer is not yes, or whose key is wrong, gets 403 and no names.
 - **Roster:** counts against the minimum crew, the required jobs still open, a job column, a CSV export, and the invitation text filled in, ready to paste into the host's own mail.
 - **Contacts and groups:** add, edit and delete contacts, put them in groups, copy a group's addresses for BCC. Anyone who signs up or answers a link joins the default group.
 - **Sign-up:** a public page the host opens or closes. It has a honeypot and a per-address rate limit.
@@ -21,7 +22,7 @@ public/          served files: pages, app.js, app.css, api.php (the only PHP), d
 lib/             PHP code, kept outside the docroot
 bin/crewcall.php command line: set-password, init
 tools/           assemble.sh (public/ plus an overlay), serve.sh (local run, PHP in a container)
-tests/           php tests/api_test.php
+tests/           php tests/api_test.php, php tests/seed_test.php
 ```
 
 ## An overlay
@@ -50,12 +51,14 @@ Then open `http://localhost:8090/sessions/admin/`. `--site` serves the layout's 
 - Serve the assembled folder; PHP only for its `api.php`.
 - Set `CREWCALL_HOME` (the folder holding `lib/`) and `CREWCALL_DATA` (a private folder outside the docroot) for PHP, and `CREWCALL_LAYOUT` to the served `config.json` if it is not at the default path.
 - Run `php bin/crewcall.php set-password` there.
-- Over HTTPS the admin cookie is `Secure`, `HttpOnly` and `SameSite=Strict`; every admin write also carries a CSRF token.
+- Over HTTPS the admin cookie is `Secure`, `HttpOnly` and `SameSite=Strict`. Every admin write must be a POST and carry a CSRF token; only the read-only admin actions accept GET.
+- PHP login sessions are kept in `sessions/` inside `CREWCALL_DATA` (created 0700), not the shared system temp folder. If the session cannot be saved, login fails with a 500 instead of reporting success. The database and `config.php` are created owner-only, and the database runs in WAL mode.
 
 ## Tests
 
 ```bash
 docker run --rm -v "$PWD":/app -w /app php:8.3-cli php tests/api_test.php
+docker run --rm -v "$PWD":/app -w /app php:8.3-cli php tests/seed_test.php
 ```
 
 ## Licence

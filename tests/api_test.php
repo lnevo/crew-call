@@ -35,6 +35,19 @@ function fails_with(int $status, callable $fn, string $what): void
 $guest = ['method' => 'POST', 'ip' => '10.0.0.1'];
 $get = ['method' => 'GET', 'ip' => '10.0.0.1'];
 
+// Hardening: private session folder, owner-only files, WAL, no writes when the schema is current.
+$sd = CrewCall\session_dir();
+ok(is_dir($sd) && (fileperms($sd) & 0777) === 0700, 'session folder is 0700');
+ok(CrewCall\start_session() && session_save_path() === $sd, 'session starts in the private folder');
+session_write_close();
+$_SESSION = [];
+CrewCall\db();
+ok((fileperms("$dir/crewcall.sqlite") & 0077) === 0, 'database file is owner-only');
+ok(CrewCall\db()->query('PRAGMA journal_mode')->fetchColumn() === 'wal', 'database uses WAL');
+$ch = CrewCall\db()->query('SELECT total_changes()')->fetchColumn();
+CrewCall\migrate(CrewCall\db());
+ok(CrewCall\db()->query('SELECT total_changes()')->fetchColumn() === $ch, 'migrate writes nothing when the schema is current');
+
 // Not logged in: admin actions refused.
 $_SESSION = [];
 fails_with(401, fn() => handle('sessions', [], $get), 'admin read needs login');
@@ -46,6 +59,13 @@ $out = handle('login', ['password' => 'correct horse'], $guest);
 ok(!empty($out['csrf']) && !empty($_SESSION['cc_admin']), 'login sets the session');
 $admin = ['method' => 'POST', 'ip' => '10.0.0.2', 'csrf' => $out['csrf']];
 fails_with(403, fn() => handle('set_signup', ['open' => true], ['method' => 'POST', 'ip' => 'x', 'csrf' => 'bad']), 'admin write needs CSRF');
+
+// Admin writes must be POST: a GET with a valid admin session is refused and changes nothing.
+foreach (['set_signup', 'group_save', 'group_delete', 'contact_save', 'contact_delete', 'session_save', 'session_delete',
+    'assign', 'rsvp_admin', 'rsvp_delete', 'logout'] as $act) {
+    fails_with(405, fn() => handle($act, ['open' => true, 'name' => 'X', 'id' => 1], $get + ['csrf' => $out['csrf']]), "GET $act refused");
+}
+ok(handle('signup_state', [], $get)['open'] === false && !empty($_SESSION['cc_admin']), 'refused GET writes changed nothing');
 
 // Sign-up: closed by default, honeypot, default group.
 fails_with(403, fn() => handle('signup', ['name' => 'A', 'email' => 'a@example.org'], $guest), 'sign-up closed by default');
@@ -73,6 +93,13 @@ $bo = array_values(array_filter($contacts, fn($c) => $c['email'] === 'bo@example
 ok($bo['group_ids'] === [$reg['id']], 'admin contact in the chosen group only');
 $emails = handle('emails', ['group_id' => $reg['id']], $get)['emails'];
 ok(count($emails) === 1 && $emails[0]['email'] === 'bo@example.org', 'addresses by group');
+fails_with(409, fn() => handle('group_save', ['name' => 'regulars'], $admin), 'duplicate group name is 409');
+fails_with(409, fn() => handle('contact_save', ['name' => 'Bo Two', 'email' => 'BO@example.org'], $admin), 'duplicate contact email is 409');
+fails_with(409, fn() => handle('contact_save', ['id' => $bo['id'], 'name' => 'Bo', 'email' => 'ann@example.org'], $admin), 'renaming onto another email is 409');
+// A bad group id must not wipe the contact's groups.
+fails_with(400, fn() => handle('contact_save', ['id' => $bo['id'], 'name' => 'Bo Hostler', 'email' => 'bo@example.org', 'group_ids' => [$public['id'], 'x']], $admin), 'bad group id refused');
+$bo2 = array_values(array_filter(handle('contacts', [], $get)['contacts'], fn($c) => $c['id'] === $bo['id']))[0];
+ok($bo2['group_ids'] === [$reg['id']], 'bad group id leaves groups unchanged');
 
 // Sessions and answers.
 $d = handle('session_save', ['title' => 'Ops Night', 'number' => '5', 'date' => '2027-01-16', 'doors' => '18:30', 'trains' => '19:00',
@@ -95,10 +122,14 @@ handle('rsvp', ['t' => $tok, 'name' => 'Ann', 'email' => 'ann@example.org', 'ans
 fails_with(400, fn() => handle('rsvp', ['t' => $tok, 'name' => 'C', 'email' => 'c@example.org', 'answer' => 'yes', 'jobs' => ['through']], $guest), 'job not offered refused');
 fails_with(400, fn() => handle('rsvp', ['t' => $tok, 'name' => 'C', 'email' => 'c@example.org', 'answer' => 'yes', 'jobs' => ['local', 'yardmaster', 'dispatcher']], $guest), 'at most two jobs');
 fails_with(404, fn() => handle('rsvp', ['t' => 'wrongwrongwrongwrong', 'name' => 'C', 'email' => 'c@example.org', 'answer' => 'yes'], $guest), 'wrong token');
-handle('rsvp', ['t' => $tok, 'name' => 'Cy New', 'email' => 'cy@example.org', 'answer' => 'yes', 'mode' => 'remote', 'jobs' => ['dispatcher']], $guest);
+$cyk = handle('rsvp', ['t' => $tok, 'name' => 'Cy New', 'email' => 'cy@example.org', 'answer' => 'yes', 'mode' => 'remote', 'jobs' => ['dispatcher']], $guest);
 $all = handle('contacts', [], $get)['contacts'];
 $cy = array_values(array_filter($all, fn($c) => $c['email'] === 'cy@example.org'))[0];
 ok($cy['group_ids'] === [$public['id']] && $cy['source'] === 'rsvp', 'a new guest from a session link joins Public');
+
+// A concurrent duplicate answer (unique violation) is a 409, not a 500.
+fails_with(409, fn() => CrewCall\or_conflict(fn() => CrewCall\db()->exec('INSERT INTO rsvps (session_id, contact_id, answer, updated)
+    SELECT session_id, contact_id, "yes", "x" FROM rsvps LIMIT 1'), 'dup'), 'duplicate answer row is 409');
 
 // The host records Bo by phone, then Bo answers on the page and claims it.
 $d = handle('rsvp_admin', ['session_id' => $sid, 'contact_id' => $bo['id'], 'answer' => 'yes'], $admin);
@@ -122,6 +153,23 @@ $ics = handle('ics', ['t' => $tok], $get);
 ok($ics instanceof Raw && str_contains($ics->body, 'DTSTART:20270116T233000Z') && str_contains($ics->body, 'DTEND:20270117T030000Z'), 'ics times in UTC');
 ok(!str_contains($ics->body, $tok), 'ics does not carry the token when no base URL');
 
+// Crew list: first names of confirmed crew, only for a guest whose own proven answer is yes.
+$crew = fn(array $in) => handle('crew', $in + ['t' => $tok], ['method' => 'POST', 'ip' => '10.7.7.' . random_int(1, 250)]);
+fails_with(403, fn() => $crew(['email' => 'ann@example.org', 'key' => $r['key']]), 'a maybe guest gets no names');
+fails_with(403, fn() => $crew(['email' => 'cy@example.org', 'key' => 'wrong']), 'a wrong key gets no names');
+fails_with(403, fn() => $crew(['email' => 'cy@example.org', 'key' => '']), 'an empty key gets no names');
+fails_with(404, fn() => handle('crew', ['t' => 'wrongwrongwrongwrong', 'email' => 'cy@example.org', 'key' => $cyk['key']], $guest), 'a wrong token gets no names');
+fails_with(405, fn() => handle('crew', ['t' => $tok, 'email' => 'cy@example.org', 'key' => $cyk['key']], $get), 'crew needs POST');
+$handle_no = handle('rsvp', ['t' => $tok, 'name' => 'Dee Gone', 'email' => 'dee@example.org', 'answer' => 'no'], $guest);
+fails_with(403, fn() => $crew(['email' => 'dee@example.org', 'key' => $handle_no['key']]), 'a no guest gets no names');
+handle('rsvp', ['t' => $tok, 'name' => '  Eve   van Dyke ', 'email' => 'eve@example.org', 'answer' => 'yes'], $guest);
+$list = $crew(['email' => 'cy@example.org', 'key' => $cyk['key']])['crew'];
+ok(array_column($list, 'first_name') === ['Bo', 'Cy', 'Eve'], 'a yes guest gets sorted first names only');
+ok(array_column($list, 'you') === [false, true, false], 'the caller is marked as you');
+$json = json_encode($list);
+ok(!str_contains($json, 'Rider') && !str_contains($json, 'Hostler') && !str_contains($json, 'New') && !str_contains($json, 'Dyke') && !str_contains($json, '@'), 'no surnames or emails in the crew list');
+ok(count($list[0]) === 2, 'crew entries carry only a first name and the you flag');
+
 // Closed sessions refuse answers; rate limit.
 handle('session_save', ['id' => $sid, 'title' => 'Ops Night', 'date' => '2027-01-16', 'jobs' => ['local'], 'status' => 'closed'], $admin);
 fails_with(409, fn() => handle('rsvp', ['t' => $tok, 'name' => 'D', 'email' => 'd@example.org', 'answer' => 'yes'], $guest), 'closed session refuses answers');
@@ -137,6 +185,8 @@ handle('contact_delete', ['id' => $cy['id']], $admin);
 $d = handle('session_detail', ['id' => $sid], $get);
 ok(count(array_filter($d['rsvps'], fn($x) => $x['email'] === 'cy@example.org')) === 0, 'contact delete removes answers');
 
+array_map('unlink', glob("$dir/sessions/*"));
+@rmdir("$dir/sessions");
 array_map('unlink', glob("$dir/*"));
 rmdir($dir);
 echo $fails ? "$fails of $n checks failed\n" : "all $n checks passed\n";

@@ -38,7 +38,9 @@ try {
         $in = $_GET;
     }
     if (isset($_COOKIE['crewcall']) || in_array($action, ['login', 'whoami'], true)) {
-        session_start();
+        if (!CrewCall\start_session()) {
+            CrewCall\fail(500, 'the login session cannot be saved; check the data folder');
+        }
     }
     $base = ($https ? 'https://' : 'http://') . ($_SERVER['HTTP_HOST'] ?? 'localhost') . rtrim(dirname($_SERVER['SCRIPT_NAME']), '/') . '/';
     $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');

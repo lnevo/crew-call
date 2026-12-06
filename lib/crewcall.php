@@ -29,6 +29,19 @@ function fail(int $status, string $message): never
     throw new Fail($status, $message);
 }
 
+// Run a write; a UNIQUE violation (duplicate name, address or answer) becomes a 409 with $message.
+function or_conflict(callable $write, string $message): mixed
+{
+    try {
+        return $write();
+    } catch (\PDOException $e) {
+        if (($e->errorInfo[0] ?? '') === '23000' || str_contains($e->getMessage(), 'UNIQUE constraint failed')) {
+            fail(409, $message);
+        }
+        throw $e;
+    }
+}
+
 // ---------------------------------------------------------------- paths and config
 
 function app_root(): string
@@ -46,6 +59,26 @@ function data_dir(): string
     return $dir;
 }
 
+// Where PHP keeps login sessions: a private subfolder of the data folder, so they are not in the shared system temp.
+function session_dir(): string
+{
+    $dir = data_dir() . '/sessions';
+    if (!is_dir($dir) && !mkdir($dir, 0700) && !is_dir($dir)) {
+        fail(500, 'no session folder');
+    }
+    return $dir;
+}
+
+// Start the PHP session in session_dir(); false when it cannot be saved.
+function start_session(): bool
+{
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        return true;
+    }
+    session_save_path(session_dir());
+    return @session_start();
+}
+
 // Private settings (admin password hash). PHP file returning an array.
 function private_config(bool $reload = false): array
 {
@@ -60,8 +93,13 @@ function private_config(bool $reload = false): array
 function save_private_config(array $cfg): void
 {
     $file = data_dir() . '/config.php';
-    file_put_contents($file, "<?php\nreturn " . var_export($cfg, true) . ";\n", LOCK_EX);
-    chmod($file, 0600);
+    $old = umask(0077);
+    try {
+        file_put_contents($file, "<?php\nreturn " . var_export($cfg, true) . ";\n", LOCK_EX);
+        chmod($file, 0600);
+    } finally {
+        umask($old);
+    }
     private_config(true);
 }
 
@@ -97,7 +135,13 @@ function db(): PDO
 {
     static $pdo = null;
     if ($pdo === null) {
-        $pdo = new PDO('sqlite:' . data_dir() . '/crewcall.sqlite');
+        $old = umask(0077); // the database and its -wal/-shm files are created owner-only
+        try {
+            $pdo = new PDO('sqlite:' . data_dir() . '/crewcall.sqlite');
+            $pdo->exec('PRAGMA journal_mode = WAL');
+        } finally {
+            umask($old);
+        }
         $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
         $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
         $pdo->exec('PRAGMA busy_timeout = 5000');
@@ -109,6 +153,13 @@ function db(): PDO
 
 function migrate(PDO $pdo): void
 {
+    $has_settings = (int) $pdo->query('SELECT COUNT(*) FROM sqlite_master WHERE type = "table" AND name = "settings"')->fetchColumn();
+    if ($has_settings) {
+        $v = $pdo->query('SELECT value FROM settings WHERE key = "schema"')->fetchColumn();
+        if ($v === (string) SCHEMA_VERSION) {
+            return; // already current: no writes on an ordinary request
+        }
+    }
     $pdo->exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
     $pdo->exec('CREATE TABLE IF NOT EXISTS groups (
         id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, is_default INTEGER NOT NULL DEFAULT 0)');
@@ -302,8 +353,8 @@ function upsert_contact(string $name, string $email, string $phone, string $sour
         }
         return [(int) $row['id'], false];
     }
-    $pdo->prepare('INSERT INTO contacts (name, email, phone, source, created) VALUES (?, ?, ?, ?, ?)')
-        ->execute([$name, $email, $phone, $source, now_iso()]);
+    or_conflict(fn() => $pdo->prepare('INSERT INTO contacts (name, email, phone, source, created) VALUES (?, ?, ?, ?, ?)')
+        ->execute([$name, $email, $phone, $source, now_iso()]), 'that address was just added; try again');
     $id = (int) $pdo->lastInsertId();
     $pdo->prepare('INSERT OR IGNORE INTO contact_groups (contact_id, group_id) VALUES (?, ?)')->execute([$id, default_group_id()]);
     return [$id, true];
@@ -311,14 +362,25 @@ function upsert_contact(string $name, string $email, string $phone, string $sour
 
 function set_contact_groups(int $contact_id, array $group_ids): void
 {
-    $pdo = db();
-    $pdo->prepare('DELETE FROM contact_groups WHERE contact_id = ?')->execute([$contact_id]);
-    $ins = $pdo->prepare('INSERT OR IGNORE INTO contact_groups (contact_id, group_id) SELECT ?, id FROM groups WHERE id = ?');
+    $ids = [];
     foreach ($group_ids as $gid) {
         if (!is_numeric($gid)) {
             fail(400, 'groups must be ids');
         }
-        $ins->execute([$contact_id, (int) $gid]);
+        $ids[] = (int) $gid;
+    }
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $pdo->prepare('DELETE FROM contact_groups WHERE contact_id = ?')->execute([$contact_id]);
+        $ins = $pdo->prepare('INSERT OR IGNORE INTO contact_groups (contact_id, group_id) SELECT ?, id FROM groups WHERE id = ?');
+        foreach ($ids as $gid) {
+            $ins->execute([$contact_id, $gid]);
+        }
+        $pdo->commit();
+    } catch (\Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
     }
 }
 
