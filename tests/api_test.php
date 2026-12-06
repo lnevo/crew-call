@@ -189,5 +189,6 @@ array_map('unlink', glob("$dir/sessions/*"));
 @rmdir("$dir/sessions");
 array_map('unlink', glob("$dir/*"));
 rmdir($dir);
+$fails = (int) $GLOBALS['fails']; // ok() counts through `global`, which static analysis does not follow
 echo $fails ? "$fails of $n checks failed\n" : "all $n checks passed\n";
 exit($fails ? 1 : 0);

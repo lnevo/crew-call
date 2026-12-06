@@ -37,5 +37,6 @@ ok((int) CrewCall\db()->query('SELECT COUNT(*) FROM sessions WHERE date <= date(
 $answers = CrewCall\db()->query('SELECT DISTINCT answer FROM rsvps ORDER BY answer')->fetchAll(PDO::FETCH_COLUMN);
 ok($answers === ['maybe', 'no', 'yes'], 'yes, no and maybe all present');
 
+$fails = (int) $GLOBALS['fails']; // ok() counts through `global`, which static analysis does not follow
 echo $fails === 0 ? "seed tests passed\n" : "$fails seed test(s) failed\n";
 exit($fails === 0 ? 0 : 1);
