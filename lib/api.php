@@ -326,8 +326,8 @@ function confirmed_first_names(array $session, string $email, string $key): arra
         fail(403, 'the crew list is shown to confirmed crew only');
     }
     $st = db()->prepare('SELECT r.contact_id, c.name FROM rsvps r JOIN contacts c ON c.id = r.contact_id
-        WHERE r.session_id = ? AND r.answer = "yes"');
-    $st->execute([$session['id']]);
+        WHERE r.session_id = ? AND r.answer = ?');
+    $st->execute([$session['id'], 'yes']);
     $out = [];
     foreach ($st->fetchAll() as $row) {
         $first = preg_split('/\s+/u', trim((string) $row['name']))[0] ?? '';
