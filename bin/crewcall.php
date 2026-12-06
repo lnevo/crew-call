@@ -1,6 +1,7 @@
 <?php
 // Crew Call command line: php bin/crewcall.php set-password   (reads the new password from stdin)
 //                         php bin/crewcall.php init           (creates the database)
+//                         php bin/crewcall.php seed           (adds fake demo sessions, contacts and answers; safe to repeat)
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/lib/crewcall.php';
@@ -23,7 +24,11 @@ switch ($cmd) {
         CrewCall\db();
         fwrite(STDERR, "Database ready in " . CrewCall\data_dir() . "\n");
         break;
+    case 'seed':
+        $n = CrewCall\seed_demo();
+        fwrite(STDERR, sprintf("Added %d sessions, %d groups, %d contacts, %d answers.\n", $n['sessions'], $n['groups'], $n['contacts'], $n['answers']));
+        break;
     default:
-        fwrite(STDERR, "usage: php bin/crewcall.php set-password | init\n");
+        fwrite(STDERR, "usage: php bin/crewcall.php set-password | init | seed\n");
         exit(2);
 }

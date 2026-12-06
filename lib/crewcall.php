@@ -499,3 +499,66 @@ function csv(array $header, array $rows): string
     }
     return implode("\r\n", $lines) . "\r\n";
 }
+
+// ---------------------------------------------------------------- demo data
+
+// Fake data so the admin pages have something to show. Safe to run again: sessions are matched by title,
+// groups by name, contacts by email, answers by (session, contact); existing rows are never changed.
+// Sends no mail (the app has none). Returns how many rows each kind added.
+function seed_demo(?\DateTimeImmutable $today = null): array
+{
+    $today ??= new \DateTimeImmutable('today');
+    $pdo = db();
+    $added = ['groups' => 0, 'contacts' => 0, 'sessions' => 0, 'answers' => 0];
+
+    $pdo->prepare('INSERT OR IGNORE INTO groups (name) VALUES (?)')->execute(['Demo regulars']);
+    $added['groups'] = (int) $pdo->query('SELECT changes()')->fetchColumn();
+    $gid = (int) $pdo->query('SELECT id FROM groups WHERE name = "Demo regulars"')->fetchColumn();
+
+    $contact_ids = [];
+    for ($i = 1; $i <= 8; $i++) {
+        $addr = "demo.operator$i@example.com";
+        [$cid, $created] = upsert_contact("Demo Operator $i", $addr, '', 'admin');
+        $contact_ids[$i] = $cid;
+        if ($created) {
+            $added['contacts']++;
+            if ($i <= 4) {
+                $pdo->prepare('INSERT OR IGNORE INTO contact_groups (contact_id, group_id) VALUES (?, ?)')->execute([$cid, $gid]);
+            }
+        }
+    }
+
+    $job_ids = array_keys(jobs());
+    $pick = fn(int $n) => $job_ids ? [$job_ids[$n % count($job_ids)]] : [];
+    $times = ['doors' => '18:30', 'briefing' => '18:45', 'trains' => '19:00', 'end_time' => '22:00'];
+    $plan = [
+        ['Demo session A', 14, 'open', [1 => 'yes', 2 => 'yes', 3 => 'yes', 4 => 'maybe', 5 => 'no', 6 => 'yes']],
+        ['Demo session B', 35, 'open', [1 => 'yes', 2 => 'maybe', 7 => 'no', 8 => 'yes']],
+        ['Demo session C', 56, 'draft', []],
+    ];
+    foreach ($plan as $n => [$title, $days, $status, $answers]) {
+        $st = $pdo->prepare('SELECT id FROM sessions WHERE title = ?');
+        $st->execute([$title]);
+        $sid = (int) $st->fetchColumn();
+        if ($sid === 0) {
+            $f = session_fields($times + [
+                'number' => (string) ($n + 1), 'title' => $title, 'status' => $status, 'capacity' => 8, 'min_crew' => 4,
+                'date' => $today->modify("+$days days")->format('Y-m-d'), 'jobs' => $job_ids,
+                'story' => 'Demo session for trying the admin pages.',
+            ]);
+            $cols = array_keys($f);
+            $pdo->prepare('INSERT INTO sessions (' . implode(', ', $cols) . ', token, created) VALUES (:'
+                . implode(', :', $cols) . ', :token, :created)')
+                ->execute($f + ['token' => random_token(), 'created' => now_iso()]);
+            $sid = (int) $pdo->lastInsertId();
+            $added['sessions']++;
+        }
+        foreach ($answers as $i => $answer) {
+            $pdo->prepare('INSERT OR IGNORE INTO rsvps (session_id, contact_id, answer, jobs, mode, updated)
+                VALUES (?, ?, ?, ?, "in_person", ?)')
+                ->execute([$sid, $contact_ids[$i], $answer, json_encode($answer === 'no' ? [] : $pick($i + $n)), now_iso()]);
+            $added['answers'] += (int) $pdo->query('SELECT changes()')->fetchColumn();
+        }
+    }
+    return $added;
+}
