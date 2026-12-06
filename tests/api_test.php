@@ -47,6 +47,13 @@ ok(!empty($out['csrf']) && !empty($_SESSION['cc_admin']), 'login sets the sessio
 $admin = ['method' => 'POST', 'ip' => '10.0.0.2', 'csrf' => $out['csrf']];
 fails_with(403, fn() => handle('set_signup', ['open' => true], ['method' => 'POST', 'ip' => 'x', 'csrf' => 'bad']), 'admin write needs CSRF');
 
+// Admin writes must be POST: a GET with a valid admin session is refused and changes nothing.
+foreach (['set_signup', 'group_save', 'group_delete', 'contact_save', 'contact_delete', 'session_save', 'session_delete',
+    'assign', 'rsvp_admin', 'rsvp_delete', 'logout'] as $act) {
+    fails_with(405, fn() => handle($act, ['open' => true, 'name' => 'X', 'id' => 1], $get + ['csrf' => $out['csrf']]), "GET $act refused");
+}
+ok(handle('signup_state', [], $get)['open'] === false && !empty($_SESSION['cc_admin']), 'refused GET writes changed nothing');
+
 // Sign-up: closed by default, honeypot, default group.
 fails_with(403, fn() => handle('signup', ['name' => 'A', 'email' => 'a@example.org'], $guest), 'sign-up closed by default');
 handle('set_signup', ['open' => true], $admin);

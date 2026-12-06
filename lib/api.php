@@ -23,19 +23,32 @@ function require_admin(array $ctx): void
     if (!is_admin()) {
         fail(401, 'log in first');
     }
-    // Every admin write carries the CSRF token given at login.
-    if (($ctx['method'] ?? 'GET') !== 'GET' && !hash_equals((string) ($_SESSION['cc_csrf'] ?? ''), (string) ($ctx['csrf'] ?? ''))) {
+    if (($ctx['method'] ?? 'GET') !== 'GET') {
+        check_csrf($ctx);
+    }
+}
+
+// Every admin write carries the CSRF token given at login.
+function check_csrf(array $ctx): void
+{
+    if (!hash_equals((string) ($_SESSION['cc_csrf'] ?? ''), (string) ($ctx['csrf'] ?? ''))) {
         fail(403, 'stale page; reload and try again');
     }
 }
 
-const GUEST_ACTIONS = ['config', 'signup_state', 'signup', 'session', 'rsvp', 'ics', 'login', 'whoami'];
+const GUEST_ACTIONS = ['config', 'signup_state', 'signup', 'session', 'rsvp', 'crew', 'ics', 'login', 'whoami'];
+// Admin actions that only read; every other admin action writes and needs POST plus the CSRF token.
+const ADMIN_READS = ['sessions', 'session_detail', 'contacts', 'groups', 'emails', 'settings', 'roster_csv'];
 
 function handle(string $action, array $in, array $ctx): array|Raw
 {
     $ip = (string) ($ctx['ip'] ?? '');
     if (!in_array($action, GUEST_ACTIONS, true)) {
         require_admin($ctx);
+        if (!in_array($action, ADMIN_READS, true)) {
+            post_only($ctx);
+            check_csrf($ctx);
+        }
     }
     switch ($action) {
         // ------------------------------------------------ guests
