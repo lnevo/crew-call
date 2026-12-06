@@ -1,0 +1,21 @@
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    container: php:8.3-cli
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Tests
+        run: |
+          php tests/api_test.php
+          php tests/seed_test.php
+      - name: PHPStan level 5
+        run: |
+          php -r 'copy("https://github.com/phpstan/phpstan/releases/download/2.3.4/phpstan.phar", "/tmp/phpstan.phar");'
+          php -d memory_limit=1G /tmp/phpstan.phar analyse --no-progress

@@ -56,6 +56,12 @@ Then open `http://localhost:8090/sessions/admin/`. `--site` serves the layout's 
 
 ## Tests
 
+CI (`.github/workflows/check.yml`) runs both test files and PHPStan at level 5 (`phpstan.neon`) on every pull request and push to main. Locally:
+
+```bash
+docker run --rm -v "$PWD":/app -w /app ghcr.io/phpstan/phpstan:2 analyse
+```
+
 ```bash
 docker run --rm -v "$PWD":/app -w /app php:8.3-cli php tests/api_test.php
 docker run --rm -v "$PWD":/app -w /app php:8.3-cli php tests/seed_test.php
