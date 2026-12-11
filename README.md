@@ -76,6 +76,9 @@ Rules:
 - Only `mode` is needed to switch; every other key has the default shown (`groups_header`, `required_group`, `secret_header`, `secret` and `sign_out_url` default to empty).
 - The user header is accepted only when every configured check passes: the request comes from a trusted address (when `trusted_proxies` is not empty) and carries the secret (when `secret` is set). With neither check configured, nothing is accepted.
 - The proxy must overwrite these headers on every request, so a client cannot send its own. A `trusted_proxies` address is the proxy as PHP sees it (`REMOTE_ADDR`); if the web server sits between, use the secret header instead.
+- Set `required_group` unless every user the proxy lets through should be a Crew Call admin; without it any non-empty user header is admin.
+- The default loopback trust is only safe when clients cannot reach PHP except through the proxy. If a web server on the same host forwards to PHP, every request arrives from `127.0.0.1`: set a `secret` (and `'trusted_proxies' => []`) and have that web server overwrite the user and secret headers.
+- A `trusted_proxies` value that is not a list makes header mode accept nothing.
 - In header mode the password `login` action is refused, a request without a trusted user is not admin, and every write still needs the CSRF token (`whoami` returns it for the signed-in admin).
 - The admin page's Log out button goes to `sign_out_url` instead of ending a password session.
 

@@ -253,6 +253,10 @@ $set_auth(['mode' => 'header', 'trusted_proxies' => [], 'secret_header' => 'X-Pr
 $proxy(['REMOTE_ADDR' => '10.0.0.9', 'HTTP_X_FORWARDED_USER' => 'ann', 'HTTP_X_PROXY_SECRET' => 's3cret']);
 $_SESSION = [];
 ok(handle('whoami', [], $get)['admin'] === true, 'a matching secret can stand alone');
+$set_auth(['mode' => 'header', 'trusted_proxies' => '127.0.0.1']);
+$proxy(['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_FORWARDED_USER' => 'ann']);
+$_SESSION = [];
+ok(handle('whoami', [], $get)['admin'] === false, 'a trusted_proxies value that is not a list accepts nothing');
 $set_auth([]);
 $proxy(['REMOTE_ADDR' => '127.0.0.1']);
 $_SESSION = [];

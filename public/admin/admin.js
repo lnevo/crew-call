@@ -17,6 +17,7 @@
   function showLogin() {
     C.show("app", false);
     C.show("login", !headerMode);
+    C.show("logout", !headerMode || !!signOutUrl);
     C.show("header-login", headerMode);
   }
   document.getElementById("login").addEventListener("submit", function (ev) {
@@ -366,6 +367,7 @@
     var who = await C.api("whoami");
     headerMode = who.mode === "header";
     signOutUrl = who.sign_out_url || "";
+    C.show("logout", !headerMode || !!signOutUrl);
     if (!who.admin) return showLogin();
     C.setCsrf(who.csrf);
     await start();

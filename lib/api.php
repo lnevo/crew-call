@@ -26,6 +26,8 @@ function admin_auth(): array
         'groups_header' => (string) ($c['groups_header'] ?? ''),
         'required_group' => (string) ($c['required_group'] ?? ''),
         'trusted_proxies' => $list($c['trusted_proxies'] ?? null, ['127.0.0.1', '::1']),
+        // A trusted_proxies value that is not a list is a mistake; header mode then accepts nothing.
+        'valid' => !isset($c['trusted_proxies']) || is_array($c['trusted_proxies']),
         'secret_header' => (string) ($c['secret_header'] ?? ''),
         'secret' => (string) ($c['secret'] ?? ''),
         'sign_out_url' => (string) ($c['sign_out_url'] ?? ''),
@@ -47,7 +49,7 @@ function request_header(string $name): string
 function header_user(): string
 {
     $a = admin_auth();
-    if ($a['mode'] !== 'header' || $a['trusted_proxies'] === [] && $a['secret'] === '') {
+    if ($a['mode'] !== 'header' || !$a['valid'] || ($a['trusted_proxies'] === [] && $a['secret'] === '')) {
         return '';
     }
     if ($a['trusted_proxies'] !== [] && !in_array((string) ($_SERVER['REMOTE_ADDR'] ?? ''), $a['trusted_proxies'], true)) {
