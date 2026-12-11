@@ -185,6 +185,82 @@ handle('contact_delete', ['id' => $cy['id']], $admin);
 $d = handle('session_detail', ['id' => $sid], $get);
 ok(count(array_filter($d['rsvps'], fn($x) => $x['email'] === 'cy@example.org')) === 0, 'contact delete removes answers');
 
+// Header mode: a reverse proxy's login stands in for the password.
+$set_auth = function (array $auth) {
+    $cfg = CrewCall\private_config();
+    $cfg['admin_auth'] = $auth;
+    CrewCall\save_private_config($cfg);
+};
+$proxy = function (array $server) {
+    foreach (['REMOTE_ADDR', 'HTTP_X_FORWARDED_USER', 'HTTP_X_FORWARDED_GROUPS', 'HTTP_X_PROXY_SECRET'] as $k) {
+        unset($_SERVER[$k]);
+    }
+    $_SERVER = $server + $_SERVER;
+};
+// Password mode ignores the header, even from a trusted address.
+$_SESSION = [];
+$proxy(['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_FORWARDED_USER' => 'ann']);
+ok(handle('whoami', [], $get) === ['admin' => false], 'password mode ignores the user header');
+fails_with(401, fn() => handle('sessions', [], $get), 'password mode: header is no login');
+
+$set_auth(['mode' => 'header', 'user_header' => 'X-Forwarded-User', 'groups_header' => 'X-Forwarded-Groups',
+    'required_group' => 'crew-admins', 'secret_header' => 'X-Proxy-Secret', 'secret' => 's3cret', 'sign_out_url' => '/oauth2/sign_out']);
+$good = ['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_FORWARDED_USER' => 'ann', 'HTTP_X_FORWARDED_GROUPS' => 'x, crew-admins',
+    'HTTP_X_PROXY_SECRET' => 's3cret'];
+$proxy($good);
+$_SESSION = [];
+$who = handle('whoami', [], $get);
+ok($who['admin'] === true && $who['csrf'] !== '' && $who['mode'] === 'header' && $who['sign_out_url'] === '/oauth2/sign_out',
+    'header mode accepts a trusted user header and issues a CSRF token');
+ok(is_array(handle('sessions', [], $get)), 'header admin reads');
+$hdr = ['method' => 'POST', 'ip' => '127.0.0.1', 'csrf' => $who['csrf']];
+ok(handle('set_signup', ['open' => false], $hdr)['signup_open'] === false, 'header admin write with CSRF works');
+fails_with(403, fn() => handle('set_signup', ['open' => true], ['method' => 'POST', 'ip' => '127.0.0.1']), 'header mode write without CSRF fails');
+fails_with(403, fn() => handle('set_signup', ['open' => true], ['method' => 'POST', 'ip' => '127.0.0.1', 'csrf' => 'bad']), 'header mode write with a bad CSRF fails');
+fails_with(403, fn() => handle('login', ['password' => 'correct horse'], $guest), 'password login refused in header mode');
+$denied = function (array $over, string $what) use ($proxy, $good, $get) {
+    $proxy($over + $good);
+    $_SESSION = [];
+    ok(handle('whoami', [], $get)['admin'] === false, "header mode refuses $what");
+    fails_with(401, fn() => handle('sessions', [], $get), "header mode: $what gets 401");
+};
+$denied(['REMOTE_ADDR' => '10.0.0.9'], 'the header from an untrusted address');
+$denied(['HTTP_X_PROXY_SECRET' => 'wrong'], 'a wrong secret');
+$denied(['HTTP_X_FORWARDED_GROUPS' => 'x, other'], 'a missing group');
+$denied(['HTTP_X_FORWARDED_USER' => ''], 'an empty user header');
+$proxy($good);
+unset($_SERVER['HTTP_X_PROXY_SECRET']);
+$_SESSION = [];
+ok(handle('whoami', [], $get)['admin'] === false, 'header mode refuses a missing secret');
+$proxy($good);
+unset($_SERVER['HTTP_X_FORWARDED_USER']);
+$_SESSION = [];
+ok(handle('whoami', [], $get)['admin'] === false, 'header mode refuses a missing user header');
+// Without a secret, the trusted address alone is enough; with no trust check at all nothing is accepted.
+$set_auth(['mode' => 'header']);
+$proxy(['REMOTE_ADDR' => '::1', 'HTTP_X_FORWARDED_USER' => 'ann']);
+$_SESSION = [];
+ok(handle('whoami', [], $get)['admin'] === true, 'default trusted addresses include ::1');
+$proxy(['REMOTE_ADDR' => '10.0.0.9', 'HTTP_X_FORWARDED_USER' => 'ann']);
+$_SESSION = [];
+ok(handle('whoami', [], $get)['admin'] === false, 'default trusted addresses refuse others');
+$set_auth(['mode' => 'header', 'trusted_proxies' => []]);
+$proxy(['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_FORWARDED_USER' => 'ann']);
+$_SESSION = [];
+ok(handle('whoami', [], $get)['admin'] === false, 'header mode with no trust check accepts nothing');
+// Secret only (no address check).
+$set_auth(['mode' => 'header', 'trusted_proxies' => [], 'secret_header' => 'X-Proxy-Secret', 'secret' => 's3cret']);
+$proxy(['REMOTE_ADDR' => '10.0.0.9', 'HTTP_X_FORWARDED_USER' => 'ann', 'HTTP_X_PROXY_SECRET' => 's3cret']);
+$_SESSION = [];
+ok(handle('whoami', [], $get)['admin'] === true, 'a matching secret can stand alone');
+$set_auth(['mode' => 'header', 'trusted_proxies' => '127.0.0.1']);
+$proxy(['REMOTE_ADDR' => '127.0.0.1', 'HTTP_X_FORWARDED_USER' => 'ann']);
+$_SESSION = [];
+ok(handle('whoami', [], $get)['admin'] === false, 'a trusted_proxies value that is not a list accepts nothing');
+$set_auth([]);
+$proxy(['REMOTE_ADDR' => '127.0.0.1']);
+$_SESSION = [];
+
 array_map('unlink', glob("$dir/sessions/*"));
 @rmdir("$dir/sessions");
 array_map('unlink', glob("$dir/*"));
