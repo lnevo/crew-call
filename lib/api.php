@@ -13,8 +13,72 @@ final class Raw
     }
 }
 
+// Admin sign-in settings from the private config, with defaults. Mode "password" (default) uses the admin password;
+// mode "header" trusts a user header set by a reverse proxy that has already signed the person in.
+function admin_auth(): array
+{
+    $c = private_config()['admin_auth'] ?? [];
+    $c = is_array($c) ? $c : [];
+    $list = fn($v, array $default) => is_array($v) ? array_values(array_filter(array_map('strval', $v), fn($x) => $x !== '')) : $default;
+    return [
+        'mode' => ($c['mode'] ?? 'password') === 'header' ? 'header' : 'password',
+        'user_header' => (string) ($c['user_header'] ?? 'X-Forwarded-User'),
+        'groups_header' => (string) ($c['groups_header'] ?? ''),
+        'required_group' => (string) ($c['required_group'] ?? ''),
+        'trusted_proxies' => $list($c['trusted_proxies'] ?? null, ['127.0.0.1', '::1']),
+        'secret_header' => (string) ($c['secret_header'] ?? ''),
+        'secret' => (string) ($c['secret'] ?? ''),
+        'sign_out_url' => (string) ($c['sign_out_url'] ?? ''),
+    ];
+}
+
+// A request header's value as PHP stores it in $_SERVER; '' when absent or the name is not a plain header name.
+function request_header(string $name): string
+{
+    if (!preg_match('/^[A-Za-z0-9-]+$/', $name)) {
+        return '';
+    }
+    return trim((string) ($_SERVER['HTTP_' . strtoupper(str_replace('-', '_', $name))] ?? ''));
+}
+
+// The signed-in user named by the proxy's header, or '' when the request is not from a trusted proxy,
+// lacks the shared secret, lacks the user header, or lacks the required group. Fails closed: with no trust check
+// configured nothing is accepted.
+function header_user(): string
+{
+    $a = admin_auth();
+    if ($a['mode'] !== 'header' || $a['trusted_proxies'] === [] && $a['secret'] === '') {
+        return '';
+    }
+    if ($a['trusted_proxies'] !== [] && !in_array((string) ($_SERVER['REMOTE_ADDR'] ?? ''), $a['trusted_proxies'], true)) {
+        return '';
+    }
+    if ($a['secret'] !== '' && ($a['secret_header'] === '' || !hash_equals($a['secret'], request_header($a['secret_header'])))) {
+        return '';
+    }
+    if ($a['required_group'] !== '') {
+        $groups = array_map('trim', explode(',', request_header($a['groups_header'])));
+        if (!in_array($a['required_group'], $groups, true)) {
+            return '';
+        }
+    }
+    return request_header($a['user_header']);
+}
+
 function is_admin(): bool
 {
+    if (admin_auth()['mode'] === 'header') {
+        $user = header_user();
+        if ($user === '') {
+            return false;
+        }
+        // The CSRF token belongs to the session; a different proxy user gets a fresh one.
+        if (($_SESSION['cc_user'] ?? null) !== $user || empty($_SESSION['cc_csrf'])) {
+            $_SESSION['cc_user'] = $user;
+            $_SESSION['cc_csrf'] = random_token();
+        }
+        return true;
+    }
     return !empty($_SESSION['cc_admin']);
 }
 
@@ -141,6 +205,9 @@ function handle(string $action, array $in, array $ctx): array|Raw
 
         case 'login':
             post_only($ctx);
+            if (admin_auth()['mode'] === 'header') {
+                fail(403, 'password login is off; sign in through the proxy');
+            }
             rate_limit($ip, 'login', 10, 900);
             $hash = (string) (private_config()['admin_password_hash'] ?? '');
             if ($hash === '') {
@@ -157,7 +224,9 @@ function handle(string $action, array $in, array $ctx): array|Raw
             return ['ok' => true, 'csrf' => $_SESSION['cc_csrf']];
 
         case 'whoami':
-            return is_admin() ? ['admin' => true, 'csrf' => $_SESSION['cc_csrf'] ?? ''] : ['admin' => false];
+            $a = admin_auth();
+            $extra = $a['mode'] === 'header' ? ['mode' => 'header', 'sign_out_url' => $a['sign_out_url']] : [];
+            return is_admin() ? ['admin' => true, 'csrf' => $_SESSION['cc_csrf'] ?? ''] + $extra : ['admin' => false] + $extra;
 
         // ------------------------------------------------ admin
         case 'logout':

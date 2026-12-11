@@ -13,9 +13,11 @@
   }
 
   // ------------------------------------------------------------ login
+  var headerMode = false, signOutUrl = "";
   function showLogin() {
     C.show("app", false);
-    C.show("login", true);
+    C.show("login", !headerMode);
+    C.show("header-login", headerMode);
   }
   document.getElementById("login").addEventListener("submit", function (ev) {
     ev.preventDefault();
@@ -28,6 +30,7 @@
     });
   });
   document.getElementById("logout").addEventListener("click", function () {
+    if (headerMode && signOutUrl) { window.location.href = signOutUrl; return; }
     run(async function () { await C.api("logout", {}); C.setCsrf(""); showLogin(); });
   });
 
@@ -361,6 +364,8 @@
     cfg = await C.loadConfig();
     document.querySelectorAll("[data-fill=name]").forEach(function (el) { el.textContent = cfg.name; });
     var who = await C.api("whoami");
+    headerMode = who.mode === "header";
+    signOutUrl = who.sign_out_url || "";
     if (!who.admin) return showLogin();
     C.setCsrf(who.csrf);
     await start();

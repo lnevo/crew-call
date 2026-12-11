@@ -54,6 +54,31 @@ Then open `http://localhost:8090/sessions/admin/`. `--site` serves the layout's 
 - Over HTTPS the admin cookie is `Secure`, `HttpOnly` and `SameSite=Strict`. Every admin write must be a POST and carry a CSRF token; only the read-only admin actions accept GET.
 - PHP login sessions are kept in `sessions/` inside `CREWCALL_DATA` (created 0700), not the shared system temp folder. If the session cannot be saved, login fails with a 500 instead of reporting success. The database and `config.php` are created owner-only, and the database runs in WAL mode.
 
+## Sign-in through a reverse proxy (header mode)
+
+By default the admin signs in with the password. If the admin pages sit behind a reverse proxy that already signs people in (for example oauth2-proxy with a passkey), Crew Call can trust the proxy's user header instead. Add an `admin_auth` array to the private `config.php` in `CREWCALL_DATA` (next to `admin_password_hash`; `set-password` keeps it):
+
+```php
+'admin_auth' => [
+    'mode' => 'header',                      // 'password' (default) or 'header'
+    'user_header' => 'X-Forwarded-User',     // header carrying the signed-in user (default)
+    'groups_header' => 'X-Forwarded-Groups', // optional: comma-separated groups
+    'required_group' => 'crew-admins',       // optional: this group must be listed
+    'trusted_proxies' => ['127.0.0.1', '::1'], // default; REMOTE_ADDR must be one of these (empty list: skip this check)
+    'secret_header' => 'X-Proxy-Secret',     // optional: header the proxy sets ...
+    'secret' => 'long random string',        // ... and the value it must carry (compared with hash_equals)
+    'sign_out_url' => '/oauth2/sign_out',    // where the admin page's Log out button goes
+],
+```
+
+Rules:
+
+- Only `mode` is needed to switch; every other key has the default shown (`groups_header`, `required_group`, `secret_header`, `secret` and `sign_out_url` default to empty).
+- The user header is accepted only when every configured check passes: the request comes from a trusted address (when `trusted_proxies` is not empty) and carries the secret (when `secret` is set). With neither check configured, nothing is accepted.
+- The proxy must overwrite these headers on every request, so a client cannot send its own. A `trusted_proxies` address is the proxy as PHP sees it (`REMOTE_ADDR`); if the web server sits between, use the secret header instead.
+- In header mode the password `login` action is refused, a request without a trusted user is not admin, and every write still needs the CSRF token (`whoami` returns it for the signed-in admin).
+- The admin page's Log out button goes to `sign_out_url` instead of ending a password session.
+
 ## Tests
 
 CI (`.github/workflows/check.yml`) runs both test files and PHPStan at level 5 (`phpstan.neon`) on every pull request and push to main. Locally:
